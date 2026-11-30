@@ -325,6 +325,10 @@ const KIDS_CSS = `
 .kd-ubody{display:flex;flex-direction:column;gap:18px;padding:0 18px 36px;margin-top:-26px;position:relative}
 .kd-col{display:flex;flex-direction:column;gap:18px;min-width:0}
 .kd-uhead{display:flex;flex-direction:column;gap:14px}
+.kd-hud{gap:6px;padding:7px 12px}
+.kd-hudav{display:none!important}
+.kd-hudhearts{zoom:.6}
+@media (min-width:600px){.kd-hud{gap:10px;padding:6px 14px 6px 6px}.kd-hudav{display:flex!important;width:42px;height:42px}.kd-hudhearts{zoom:1}}
 .kd-sdot{width:34px;height:34px;border-width:3px!important}
 .kd-sline{left:15px}
 .kd-sico{width:48px;height:48px;border-radius:15px!important}
@@ -827,113 +831,164 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
   )
 }
 
-function KidsHome({ childName, theme, m, life, vis, current, counts, preview, brainItems, brainStatus, unut, showMemory, onBrain, onMemory, onTopic, onNest, onExit }: {
+// Ekran boyutu (tam ekran harita için)
+function useViewport(): { w: number; h: number } {
+  const get = () => ({ w: typeof window === 'undefined' ? 390 : window.innerWidth, h: typeof window === 'undefined' ? 844 : window.innerHeight })
+  const [v, setV] = useState(get)
+  useEffect(() => {
+    const on = () => setV(get())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
+  return v
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Ana ekran = TAM EKRAN HARİTA (30 Kasım, taslağın yerleşimi + canlının
+// şeker pembe görünümü). Ekranın tamamı pastel manzara; beyaz noktalı yol
+// yukarıdan aşağı ekran boyunca kesilmeden iner. Yol üzerinde yalnızca
+// görünen üniteler (geçilenler + şimdiki); sonraki ünitelerin yeri HİÇ
+// gösterilmez (ne soluk ne kilitli). Maskot şimdiki ünitenin yanında.
+// Üniteye giriş YALNIZCA ünite durağından. Sol üstte ad/ödül/kalp şeridi,
+// sağ üstte yükleme/çıkış, sol altta Yuva ve My Brain düğmeleri.
+// ═══════════════════════════════════════════════════════════════════════════
+function KidsHome({ childName, theme, m, life, vis, current, counts, preview, showMemory, onBrain, onMemory, onTopic, onNest, onExit }: {
   childName: string; theme: KTheme; m: Mascot; life: Life; vis: { t: KidsTopic; inf: UInfo }[]; current: { t: KidsTopic; inf: UInfo } | null
   counts: Counts; preview: boolean; brainItems: MemoryItem[]; brainStatus: string; unut: UnutState; showMemory: boolean
   onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
-  const inf = current?.inf ?? null
-  const t = current?.t ?? null
   const happy = happinessOf(counts.total)
-  const tag = !inf ? '' : inf.status === 'complete' ? 'TAMAMLANDI' : inf.status === 'waiting' ? 'ÖĞRETMENİN BAKIYOR' : inf.done.length === 0 ? (t?.isNew ? 'YENİ KONU' : 'SIRADAKİ KONU') : 'KALDIĞIN YERDEN'
-  // Üniteye giriş YALNIZCA "Konu haritam"dan (30 Kasım: bir yere iki giriş olmaz).
-  // Bu kart yalnızca hangi ünitede olunduğunu ve ilerlemeyi gösterir, düğmesi yok.
+  const vp = useViewport()
+  // Yol sütunu: telefonda ekran genişliği, geniş ekranda ortada en çok 560px
+  const colW = Math.min(vp.w, 560)
+  const sc = colW / 360                       // harita birimi → piksel
+  const TOP = 190, STEP = 160                  // ilk ünite yukarıdan, üniteler arası
+  const n = vis.length
+  const unitsH = TOP + Math.max(0, n - 1) * STEP + 230
+  const vh = Math.max(vp.h / sc, unitsH)       // harita en az bir ekran boyu
+  const pts = vis.map((_, i) => ({ x: i % 2 === 0 ? 120 : 240, y: TOP + i * STEP }))
+  // Yol: üstten girer, ünitelerden geçer, sonra ekranın altına kadar zikzakla sürer
+  const road: Pt[] = [{ x: 180, y: -20 }, ...pts]
+  let ry = (pts.length ? pts[pts.length - 1].y : TOP - STEP) + STEP
+  let k = pts.length
+  while (ry < vh + STEP) { road.push({ x: k % 2 === 0 ? 120 : 240, y: ry }); ry += STEP; k++ }
+  const seg = (a: Pt, b: Pt) => `M${a.x} ${a.y} C ${a.x} ${a.y + 70}, ${b.x} ${b.y - 70}, ${b.x} ${b.y}`
+  const curIdx = current ? vis.findIndex(v => v.t.id === current.t.id) : -1
+  const mascotAt = curIdx >= 0 ? pts[curIdx] : null
+  const pxH = vh * sc
+  // Süsler: iki yanda, yoldan uzak (yüzde konum, piksel yükseklik)
+  const decos: { img: string; side: 'l' | 'r'; y: number; w: number; cls?: string }[] = []
+  for (let y = 260, i = 0; y < pxH - 140; y += 230, i++) {
+    decos.push({ img: i % 3 === 0 ? theme.deco[1] : i % 3 === 1 ? theme.deco[0] : 'sparkles', side: i % 2 === 0 ? 'l' : 'r', y, w: i % 3 === 0 ? 58 : 34, cls: i % 3 === 0 ? undefined : 'kd-twinkle' })
+  }
+  const roundBtn = (label: string, img: string, onClick: () => void, bg: string) => (
+    <button className="kd-tap kd-lift" onClick={onClick} aria-label={label}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'none', padding: 0 }}>
+      <span style={{ width: 64, height: 64, borderRadius: 22, background: bg, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 12px 24px -12px ${theme.shadow}`, border: '3px solid #FFFFFF' }}>
+        <img src={IMG(img)} alt="" style={{ width: 40, height: 40 }} />
+      </span>
+      <span className="kd-f" style={{ padding: '2px 10px', borderRadius: 999, background: 'rgba(255,255,255,.92)', fontSize: 14, color: theme.ink }}>{label}</span>
+    </button>
+  )
   return (
-    <div className="kd" style={{ background: theme.page, color: theme.ink }}>
+    <div className="kd" style={{ position: 'relative', minHeight: '100dvh', background: theme.mapBg, color: theme.ink, overflowX: 'hidden' }}>
       <KidsStyle />
-      <div style={{ position: 'relative', padding: '22px 22px 124px', background: theme.top, borderRadius: '0 0 40px 40px', overflow: 'hidden' }}>
-        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: -6, top: 58, width: 110, opacity: 0.95 }} />
-        <img className="kd-floaty" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '46%', top: 118, width: 64, opacity: 0.8 }} />
-        <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', right: 140, top: 24, width: 34 }} />
-        <img className="kd-floaty" src={IMG(theme.deco[0])} alt="" style={{ position: 'absolute', left: 16, bottom: 94, width: 30, opacity: 0.9 }} />
-        <div className="kd-wrap" style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <div aria-hidden="true" className="kd-f" style={{ width: 52, height: 52, borderRadius: '50%', background: '#FFFFFF', color: theme.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, flexShrink: 0, boxShadow: `0 6px 14px -6px ${theme.shadow}` }}>{childName[0]}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px 6px 8px', borderRadius: 999, background: 'rgba(255,255,255,.75)', fontWeight: 800, fontSize: 16 }} aria-label={`${counts.total} ödül`}>
-                <img src={IMG('paws')} alt="" style={{ width: 26, height: 26 }} />{counts.total}<span style={{ fontSize: 13, color: theme.sub, fontWeight: 700 }}>ödül</span>
+      <div style={{ position: 'relative', height: pxH }}>
+        {/* Gökyüzü süsleri */}
+        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '6%', top: 90, width: 120, opacity: 0.95 }} />
+        <img className="kd-floaty" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '8%', top: 150, width: 76, opacity: 0.85 }} />
+        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '58%', top: 40, width: 64, opacity: 0.8 }} />
+        {decos.map((d, i) => (
+          <img key={i} className={d.cls} src={IMG(d.img)} alt="" style={{ position: 'absolute', top: d.y, [d.side === 'l' ? 'left' : 'right']: `max(8px, calc(50% - ${colW / 2}px - ${d.w + 24}px))`, width: d.w, opacity: 0.95 } as CSSProperties} />
+        ))}
+        {/* Alttaki tepeler */}
+        <svg aria-hidden="true" viewBox="0 0 400 160" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: 180 }}>
+          <path d="M0 80 Q100 24 200 70 T400 56 V160 H0Z" fill={theme.hill1} /><path d="M0 116 Q120 74 240 110 T400 96 V160 H0Z" fill={theme.hill2} />
+        </svg>
+        <img src={IMG(theme.deco[2])} alt="" style={{ position: 'absolute', right: '7%', bottom: 46, width: 64 }} />
+
+        {/* Yol ve üniteler (ortadaki sütun) */}
+        <div style={{ position: 'absolute', top: 0, left: '50%', width: colW, height: pxH, transform: 'translateX(-50%)' }}>
+          <svg aria-hidden="true" viewBox={`0 0 360 ${vh}`} preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
+            {road.slice(1).map((p, i) => {
+              const d = seg(road[i], p)
+              const passed = i < vis.length && vis[i].inf.status === 'complete'
+              return (
+                <g key={i}>
+                  <path d={d} fill="none" stroke="#FFFFFF" strokeWidth="26" strokeLinecap="round" />
+                  <path d={d} fill="none" stroke={passed ? theme.road : theme.ring} strokeWidth={passed ? 8 : 4} strokeLinecap="round" strokeDasharray={passed ? undefined : '2 12'} />
+                </g>
+              )
+            })}
+          </svg>
+          {vis.map(({ t, inf }, i) => {
+            const p = pts[i]
+            const isCur = i === curIdx
+            const frac = inf.stops.length ? inf.done.length / inf.stops.length : 0
+            const size = isCur ? 104 : 88
+            const tip = inf.status === 'complete' ? 'Bitti! Kupanı kazandın' : inf.status === 'waiting' ? 'Öğretmenin bakıyor' : inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${inf.done.length}/${inf.stops.length}`
+            return (
+              <div key={t.id} className="kd-ndw" style={{ left: p.x * sc, top: p.y * sc, width: size }}>
+                <button className={'kd-nd' + (isCur ? ' kd-ring' : '')} onClick={() => onTopic(t.id)} aria-label={`${t.title}: ${tip}`}
+                  style={{ position: 'relative', width: size, height: size, borderRadius: '50%', border: 'none', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: `0 14px 26px -10px ${theme.shadow}` }}>
+                  <svg aria-hidden="true" viewBox="0 0 120 120" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
+                    <circle cx="60" cy="60" r="54" fill="none" stroke={theme.accentSoft} strokeWidth="9" />
+                    <circle cx="60" cy="60" r="54" fill="none" stroke={theme.ring} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${Math.round(339 * (inf.status === 'progress' ? frac : 1))} 340`} />
+                  </svg>
+                  <span style={{ position: 'relative', fontSize: size * 0.48, lineHeight: 1 }}>{t.icon}</span>
+                  {inf.status === 'complete' && <img src={IMG('trophy')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 34 }} />}
+                  {inf.status === 'waiting' && <img src={IMG('hourglass')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 30 }} />}
+                </button>
+                <span className="kd-f" style={{ position: 'absolute', top: 'calc(100% + 8px)', left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '5px 14px', borderRadius: 999, background: isCur ? theme.accent : 'rgba(255,255,255,.92)', color: isCur ? '#FFFFFF' : theme.ink, fontSize: 17 }}>{t.title}</span>
+                <span className="kd-tip">{tip}</span>
               </div>
+            )
+          })}
+          {/* Maskot: şimdiki ünitenin yanında */}
+          {mascotAt ? (
+            <div style={{ position: 'absolute', zIndex: 4, left: (mascotAt.x < 180 ? mascotAt.x + 64 : mascotAt.x - 64 - 84) * sc, top: mascotAt.y * sc - 70, width: 92 }}>
+              <MascotBtn m={m} life={life} style={{ width: 92 }} />
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-              <InstallButton variant="round" bg="rgba(255,255,255,.75)" fg={theme.accent} style={{ width: 46, height: 46 }} />
-              <button onClick={onExit} aria-label="Çıkış" className="kd-btn" style={{ width: 46, height: 46, borderRadius: '50%', background: 'rgba(255,255,255,.75)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={theme.ink} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5" /><path d="M5 12h11" /></svg>
-              </button>
+          ) : (
+            <div style={{ position: 'absolute', zIndex: 4, left: '50%', top: TOP * sc, transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
+              <MascotBtn m={m} life={life} style={{ width: 110 }} />
+              <span className="kd-f" style={{ padding: '10px 16px', borderRadius: 18, background: '#FFFFFF', fontSize: 18 }}>Yakında yeni konular geliyor!</span>
             </div>
-          </div>
-          <h1 className="kd-f" style={{ position: 'relative', fontSize: 'clamp(30px, 8vw, 40px)', marginTop: 22, fontWeight: 700 }}>Merhaba {childName}!</h1>
-          <p style={{ position: 'relative', margin: '6px 0 0', fontSize: 17, fontWeight: 700, color: theme.sub }}>{m.my} seni bekliyor, hadi başlayalım.</p>
-          {preview && <span style={{ position: 'relative', display: 'inline-block', marginTop: 8, padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,.75)', fontSize: 12, fontWeight: 800, color: theme.sub }}>Öğretmen önizlemesi · ilerleme kaydedilmez</span>}
+          )}
         </div>
       </div>
 
-      <div className="kd-wrap">
-        <div className="kd-hbody">
-          <div className="kd-col">
-            {t && inf ? (
-              <div className="kd-lift" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 14, padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -18px ${theme.shadow}` }}>
-                <div style={{ position: 'relative', width: 118, height: 118, flexShrink: 0, borderRadius: 34, background: `radial-gradient(circle at 50% 60%, ${theme.accentSoft} 0%, ${theme.road}55 75%)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <MascotBtn m={m} life={life} style={{ width: 92 }} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '.08em', color: theme.accent }}>{tag}</span>
-                  <span className="kd-f" style={{ fontSize: 30 }}>{t.title}</span>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: theme.sub }}>{[t.subtitle, t.id].filter(Boolean).join(' · ')}</span>
-                  {inf.stops.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                      <div style={{ flex: 1, height: 12, borderRadius: 999, background: theme.accentSoft, overflow: 'hidden' }}><div style={{ width: `${Math.round((inf.done.length / inf.stops.length) * 100)}%`, height: '100%', borderRadius: 999, background: `linear-gradient(90deg, ${theme.road}, ${theme.ring})`, transition: 'width .6s ease' }} /></div>
-                      <span style={{ fontSize: 13, fontWeight: 800, color: theme.sub }}>{inf.done.length}/{inf.stops.length}</span>
-                    </div>
-                  )}
-
-                </div>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -18px ${theme.shadow}` }}>
-                <MascotBtn m={m} life={life} style={{ width: 92, flexShrink: 0 }} />
-                <span>
-                  <span className="kd-f" style={{ display: 'block', fontSize: 24 }}>Yakında yeni konular geliyor!</span>
-                  <span style={{ display: 'block', fontSize: 15, fontWeight: 700, color: theme.sub, marginTop: 4 }}>Öğretmenin hazırlıyor.</span>
-                </span>
-              </div>
-            )}
-
-            <button className="kd-lift kd-tap" onClick={onNest} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 16, borderRadius: 26, background: theme.accentSoft, width: '100%', color: theme.ink }}>
-              <span style={{ position: 'relative', width: 58, height: 58, flexShrink: 0 }}>
-                <img src={IMG(theme.deco[2])} alt="" style={{ width: 58, height: 58 }} />
+      {/* Sol üst: ad, ödül, kalpler · sağ üst: yükle, çıkış */}
+      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20, padding: '14px 16px', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, pointerEvents: 'none' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'auto', minWidth: 0 }}>
+          <div className="kd-hud" style={{ display: 'flex', alignItems: 'center', borderRadius: 999, background: 'rgba(255,255,255,.9)', boxShadow: `0 10px 22px -14px ${theme.shadow}`, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
+            <span aria-hidden="true" className="kd-f kd-hudav" style={{ borderRadius: '50%', background: theme.accentSoft, color: theme.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>{childName.charAt(0)}</span>
+            <span className="kd-f" style={{ fontSize: 19 }}>{childName}</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: 15 }} aria-label={`${counts.total} ödül`}>
+              <img src={IMG('paws')} alt="" style={{ width: 22, height: 22 }} />{counts.total}
+            </span>
+            {counts.trophies > 0 && (
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: 15 }} aria-label={`${counts.trophies} kupa`}>
+                <img src={IMG('trophy')} alt="" style={{ width: 20, height: 20 }} />{counts.trophies}
               </span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span className="kd-f" style={{ display: 'block', fontSize: 22 }}>{m.of} yuvası</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5, flexWrap: 'wrap' }}>
-                  <Hearts n={happy} img={m.heartImg} />
-                  <span style={{ fontSize: 13, fontWeight: 800, color: theme.sub }}>{happyText(happy)}</span>
-                </span>
-              </span>
-              <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: '50%', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Chevron color={theme.accent} size={18} /></span>
-            </button>
-
-            <BrainCard theme={theme} items={brainItems} status={brainStatus} onOpen={onBrain} />
-            {showMemory && <MemoryCard theme={theme} unut={unut} onOpen={onMemory} />}
-          </div>
-
-          <div className="kd-col">
-            {vis.length > 0 && (
-              <div style={{ padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -20px ${theme.shadow}` }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                  <h2 className="kd-f" style={{ fontSize: 24 }}>Konu haritam</h2>
-                  {counts.trophies > 0 && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 12px', borderRadius: 999, background: theme.accentSoft, color: theme.accent, fontSize: 13, fontWeight: 800 }}>
-                      <img src={IMG('trophy')} alt="" style={{ width: 18, height: 18 }} />{counts.trophies} kupa
-                    </span>
-                  )}
-                </div>
-                <div style={{ maxWidth: 460, margin: '0 auto' }}>
-                  <TopicMap theme={theme} vis={vis} current={t?.id ?? null} onTopic={onTopic} />
-                </div>
-              </div>
             )}
+            <span aria-label={`Mutluluk ${happy} / 5`} className="kd-hudhearts" style={{ display: 'flex' }}><Hearts n={happy} img={m.heartImg} /></span>
           </div>
+          {preview && <span style={{ alignSelf: 'flex-start', whiteSpace: 'nowrap', padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,.85)', fontSize: 12, fontWeight: 800, color: theme.sub }}>Önizleme · ilerleme kaydedilmez</span>}
         </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, pointerEvents: 'auto' }}>
+          <InstallButton variant="round" bg="rgba(255,255,255,.85)" fg={theme.accent} style={{ width: 46, height: 46 }} />
+          <button onClick={onExit} aria-label="Çıkış" className="kd-btn" style={{ width: 46, height: 46, borderRadius: '50%', background: 'rgba(255,255,255,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={theme.ink} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5" /><path d="M5 12h11" /></svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Sol alt: Yuva, My Brain (ve açıksa Memory) */}
+      <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 20, display: 'flex', gap: 12 }}>
+        {roundBtn('Yuva', theme.deco[2], onNest, theme.accentSoft)}
+        {roundBtn('My Brain', 'brain', onBrain, '#F0EAFF')}
+        {showMemory && roundBtn('Memory', 'sparkles', onMemory, '#FFF6D6')}
       </div>
     </div>
   )
