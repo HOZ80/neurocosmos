@@ -66,6 +66,7 @@ export interface KidsTopic {
   shadowing: { state: KState; url: string; segments: KSeg[]; clips: string[]; speech?: boolean }   // speech: Units'teki shadowing_konusma (boş = açık)
   drill: { state: KState; items: KDrillItem[] }
   translate: { state: KState; items: KDrillItem[] }   // Drill tablosundaki cue_response maddeleri
+  previewTags?: Partial<Record<'grammar' | 'listen' | 'dictation' | 'shadowing' | 'drill' | 'translate', string>>   // yalnızca öğretmen önizlemesinde
 }
 
 export type HintPart = { word: string; kind: 'ok' | 'hint' | 'mask' }
@@ -207,6 +208,55 @@ function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
   else status = t.approval === 'tamam' ? 'complete' : 'waiting'
   return { stops, done: dn, next, focus: next, status, celebrated: done.has(stepKey(t.id, 'kutlama')), gift: done.has(stepKey(t.id, 'hediye')) }
 }
+// ── Öğretmen önizlemesi: altı durak her zaman görünür (30 Kasım) ─────────────
+// Yapıya karar verirken Hatice her durağı görmeli. İçeriği olan ama çocuklara
+// kapalı durak gerçek içeriğiyle, içeriği olmayan durak ÖRNEK içerikle açılır;
+// kartın başlığında etiket görünür. Çocukların ekranı değişmez.
+const SAMPLE_SEGS: KSeg[] = [
+  { start: 0, end: 2.5, text: 'Ömür: I have a cat.' },
+  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat." },
+  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?' },
+  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!" },
+  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?' },
+  { start: 12.5, end: 15, text: 'Öztuğ: Yes, it does.' },
+]
+const SAMPLE_LINES: KSeg[] = [
+  { start: 0, end: 2, text: 'I have a cat.' },
+  { start: 2, end: 4, text: "I don't have a dog." },
+  { start: 4, end: 6, text: 'She has a bee.' },
+]
+function withPreviewSamples(t: KidsTopic): KidsTopic {
+  const tags: NonNullable<KidsTopic['previewTags']> = {}
+  const pick = <T extends { state: KState }>(k: keyof NonNullable<KidsTopic['previewTags']>, cur: T, has: boolean, sample: T): T => {
+    if (cur.state === 'ok' || cur.state === 'loading') return cur
+    if (has) { tags[k] = 'Önizleme · çocuklara kapalı'; return { ...cur, state: 'ok' } }
+    tags[k] = 'Örnek içerik · gerçeği henüz yok'
+    return { ...sample, state: 'ok' }
+  }
+  const di = (instruction: string, cue: string, expected: string, model?: string): KDrillItem => ({ topicId: t.id, topicLabel: t.title, instruction, model, cue, expected })
+  const out: KidsTopic = {
+    ...t,
+    grammar: pick('grammar', t.grammar, t.grammar.slots.length > 0, { state: 'ok', slots: [{ slot: 1, label: 'have / has', blocks: [
+      { type: 'HEADER', content: 'have / has' },
+      { type: 'TEXT', content: 'I have a cat.\nYou have a dog.\nShe has a bee.' },
+      { type: 'NOTE', content: 'he / she / it → has' },
+    ] }] }),
+    listen: pick('listen', t.listen, !!t.listen.url || t.listen.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_SEGS }),
+    shadowing: pick('shadowing', t.shadowing, t.shadowing.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_LINES, clips: [] }),
+    dictation: pick('dictation', t.dictation, t.dictation.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_LINES }),
+    drill: pick('drill', t.drill, t.drill.items.length > 0, { state: 'ok', items: [
+      di('Örnekteki gibi yaz', 'a dog', 'I have a dog.', 'I have a cat.'),
+      di('Örnekteki gibi yaz', 'a bee', 'I have a bee.', 'I have a cat.'),
+    ] }),
+    translate: pick('translate', t.translate, t.translate.items.length > 0, { state: 'ok', items: [
+      di('Bunu İngilizce yaz', 'Benim bir kedim var.', 'I have a cat.'),
+      di('Bunu İngilizce yaz', 'Senin köpeğin var mı?', 'Do you have a dog?'),
+    ] }),
+  }
+  out.previewTags = tags
+  return out
+}
+
 // Ünitenin hediyesi: maskotun hediye listesinden ünite sırasıyla
 const giftIndex = (t: KidsTopic, m: Mascot) => ((t.index % m.rewards.length) + m.rewards.length) % m.rewards.length
 // Konu haritasında görünenler: geçilen konular + sıradaki konu (sonrası gizli).
@@ -557,6 +607,7 @@ function Frame({ topic, card, onBack, right, sub, children }: { topic: KidsTopic
           <img src={IMG(s.img)} alt="" style={{ width: 44, height: 44 }} />
           <h1 className="kd-h" style={{ fontSize: 32, color: s.deep }}>{s.label}</h1>
           {sub}
+          {topic.previewTags?.[card] && <span style={{ padding: '4px 10px', borderRadius: 999, background: '#FFFFFF', border: `2px dashed ${s.ring}`, color: s.deep, fontWeight: 800, fontSize: 13 }}>{topic.previewTags[card]}</span>}
         </div>
         {children}
       </div>
@@ -1259,7 +1310,7 @@ function KidsListen({ topic, onBack, onDone }: { topic: KidsTopic; onBack: () =>
   const color = CARD_META.listen.bg
   const cur = segments.find(s => t >= s.start && t < s.end + 0.15)
   const common = {
-    ref: mediaRef, src: url, preload: 'metadata' as const,
+    ref: mediaRef, src: url || undefined, preload: 'metadata' as const,
     onTimeUpdate: () => setT(mediaRef.current?.currentTime ?? 0),
     onLoadedMetadata: () => setDur(mediaRef.current?.duration ?? 0),
     onPlay: () => { setPlaying(true); if (!counted.current) { counted.current = true; activityStat('audio', st => bump(st, 'plays')) } },
@@ -1269,7 +1320,11 @@ function KidsListen({ topic, onBack, onDone }: { topic: KidsTopic; onBack: () =>
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
   return (
     <Frame topic={topic} card="listen" onBack={onBack}>
-      {isVideo ? (
+      {!url && topic.previewTags?.listen ? (
+        <div style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 24, background: '#1E1B2E', border: `4px solid ${color}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontWeight: 800, fontSize: 18, textAlign: 'center', padding: 16 }}>
+          Sahne videosu buraya gelecek
+        </div>
+      ) : isVideo ? (
         <video {...common} controls playsInline style={{ width: '100%', borderRadius: 24, background: '#000', display: 'block', border: `4px solid ${color}` }} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, padding: '26px 20px', borderRadius: 28, background: '#FFFFFF', border: `3px solid ${color}33` }}>
@@ -1604,7 +1659,7 @@ type Nav = { topic: string | null; card: KCard | null; nest: boolean; direct?: b
 const depthOf = (n: Nav) => (n.card ? (n.direct ? 1 : 2) : n.topic || n.nest ? 1 : 0)
 const HOME: Nav = { topic: null, card: null, nest: false }
 
-export function KidsArea({ childName, childArea, account, topics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll }: {
+export function KidsArea({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll }: {
   childName: string
   childArea: ChildArea
   account: Account
@@ -1632,6 +1687,8 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
   const prevDepth = useRef(0)
 
   // ── Durak kayıtları ──
+  // Öğretmen önizlemesinde altı durak hep görünür (boşlar örnek içerikle)
+  const topics = useMemo(() => (persist ? rawTopics : rawTopics.map(withPreviewSamples)), [rawTopics, persist])
   const [done, setDone] = useState<Set<string>>(() => new Set(persist ? readKidsLocal(uid).map(r => stepKey(r.unit_id, r.step)) : []))
   useEffect(() => {
     if (!persist) return undefined
