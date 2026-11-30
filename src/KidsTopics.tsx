@@ -14,7 +14,7 @@
 // (kidsStore.ts). Kırmızı hiçbir yerde kullanılmaz; ceza yok, yalnızca ödül.
 //
 // İşleyiş (Hatice, 27 Kasım; 30 Kasım'da güncellendi):
-//   • Ünite = oyun haritası, YUKARIDAN AŞAĞI. Duraklar: Sahne → Grammar →
+//   • Ünite içi = DURAK LİSTESİ (harita değil), YUKARIDAN AŞAĞI. Duraklar: Sahne → Grammar →
 //     Shadowing → Dictation → Drill → Çeviri (içeriği olanlar). Sahne kartının
 //     iç kimliği "listen" (eski kayıtlar bu adla). Çeviri = Drill tablosundaki
 //     cue_response maddeleri (Drill'den çıktı), iç kimliği "translate".
@@ -25,8 +25,8 @@
 //     yeniden girebilir, yeni üniteye geçemez. Units'te onay işaretlenince
 //     büyük kutlama + kupa, maskot büyür.
 //   • Ana ekrandaki konu haritasında yalnızca geçilen konular + sıradaki
-//     konu görünür; yeni ünite öğretmen onayıyla açılır. Üniteye giriş yalnızca haritadan; ana ekrandaki kart
-//     çocuğu doğrudan sıradaki durağa götürür (Devam et).
+//     konu görünür; yeni ünite öğretmen onayıyla açılır. Üniteye giriş
+//     YALNIZCA "Konu haritam"dan; ana ekrandaki kartın düğmesi yok.
 //   • Görseller: Microsoft Fluent Emoji 3D (MIT), public/kids/ klasöründe.
 //     Orka görseli Fluent balinasından boyandı – kendi maskotumuz gelince değişecek.
 
@@ -324,9 +324,26 @@ const KIDS_CSS = `
 .kd-hbody{display:flex;flex-direction:column;gap:18px;padding:0 18px 36px;margin-top:-92px;position:relative}
 .kd-ubody{display:flex;flex-direction:column;gap:18px;padding:0 18px 36px;margin-top:-26px;position:relative}
 .kd-col{display:flex;flex-direction:column;gap:18px;min-width:0}
+.kd-uhead{display:flex;flex-direction:column;gap:14px}
+.kd-sdot{width:34px;height:34px;border-width:3px!important}
+.kd-sline{left:15px}
+.kd-sico{width:48px;height:48px;border-radius:15px!important}
+.kd-sico img{width:30px;height:30px}
+.kd-stitle{font-size:19px}
+.kd-ssub{font-size:14px}
+.kd-stag{min-width:60px;padding:8px 12px!important;font-size:15px!important}
 @media (min-width:900px){
  .kd-hbody{display:grid;grid-template-columns:420px minmax(0,1fr);column-gap:28px;align-items:start;padding:0 32px 40px;margin-top:-96px}
  .kd-ubody{display:grid;grid-template-columns:minmax(0,480px) minmax(0,1fr);column-gap:28px;align-items:start;padding:0 32px 40px}
+ .kd-ulist{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+ .kd-uhead{flex-direction:row;align-items:center;justify-content:space-between}
+ .kd-sdot{width:46px;height:46px;border-width:4px!important}
+ .kd-sline{left:21px}
+ .kd-sico{width:60px;height:60px;border-radius:18px!important}
+ .kd-sico img{width:38px;height:38px}
+ .kd-stitle{font-size:22px}
+ .kd-ssub{font-size:15px}
+ .kd-stag{min-width:84px;padding:10px 16px!important;font-size:17px!important}
 }
 .kd-tap{transition:transform .15s ease,box-shadow .15s ease;cursor:pointer;border:none;text-align:left;color:inherit;font:inherit}
 @media (hover:hover){.kd-tap:hover{transform:translateY(-2px)}}
@@ -810,18 +827,17 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
   )
 }
 
-function KidsHome({ childName, theme, m, life, vis, current, counts, preview, brainItems, brainStatus, unut, showMemory, onBrain, onMemory, onTopic, onContinue, onNest, onExit }: {
+function KidsHome({ childName, theme, m, life, vis, current, counts, preview, brainItems, brainStatus, unut, showMemory, onBrain, onMemory, onTopic, onNest, onExit }: {
   childName: string; theme: KTheme; m: Mascot; life: Life; vis: { t: KidsTopic; inf: UInfo }[]; current: { t: KidsTopic; inf: UInfo } | null
   counts: Counts; preview: boolean; brainItems: MemoryItem[]; brainStatus: string; unut: UnutState; showMemory: boolean
-  onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onContinue: (id: string, k: KCard) => void; onNest: () => void; onExit: () => void
+  onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
   const inf = current?.inf ?? null
   const t = current?.t ?? null
   const happy = happinessOf(counts.total)
   const tag = !inf ? '' : inf.status === 'complete' ? 'TAMAMLANDI' : inf.status === 'waiting' ? 'ÖĞRETMENİN BAKIYOR' : inf.done.length === 0 ? (t?.isNew ? 'YENİ KONU' : 'SIRADAKİ KONU') : 'KALDIĞIN YERDEN'
-  // Üniteye giriş yalnızca haritadan; bu kart çocuğu doğrudan SIRADAKİ DURAĞA götürür.
-  // Gidilecek durak yoksa (öğretmen bakıyor / tamam) düğme görünmez.
-  const btn = !inf ? '' : inf.status === 'empty' ? 'Hazırlanıyor' : inf.status !== 'progress' ? '' : inf.done.length === 0 ? 'Başla' : 'Devam et'
+  // Üniteye giriş YALNIZCA "Konu haritam"dan (30 Kasım: bir yere iki giriş olmaz).
+  // Bu kart yalnızca hangi ünitede olunduğunu ve ilerlemeyi gösterir, düğmesi yok.
   return (
     <div className="kd" style={{ background: theme.page, color: theme.ink }}>
       <KidsStyle />
@@ -869,7 +885,7 @@ function KidsHome({ childName, theme, m, life, vis, current, counts, preview, br
                       <span style={{ fontSize: 13, fontWeight: 800, color: theme.sub }}>{inf.done.length}/{inf.stops.length}</span>
                     </div>
                   )}
-                  {btn && <button className="kd-btn kd-f" disabled={inf.status === 'empty' || !inf.next} onClick={() => { if (inf.next) onContinue(t.id, inf.next) }} style={{ alignSelf: 'flex-start', marginTop: 4, padding: '11px 20px', borderRadius: 16, background: theme.accent, color: '#FFFFFF', fontSize: 18, boxShadow: `0 10px 18px -8px ${theme.accent}` }}>{btn} →</button>}
+
                 </div>
               </div>
             ) : (
@@ -924,186 +940,119 @@ function KidsHome({ childName, theme, m, life, vis, current, counts, preview, br
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Ünite: oyun haritası
+// Ünite içi (30 Kasım): taslaktaki yerleşim, canlıdaki şeker pembe görünüm.
+// Üstte renkli bant (ünite adı, çocuğa seslenen satır, ilerleme x/n); solda
+// dikey ilerleme çizgisi üzerinde durak kartları (hepsi açık, sıradaki öne
+// çıkar; karta dokununca durak açılır – ara panel yok); sağda ünite görseli
+// (şimdilik ünitenin büyük simgesi), "Bu ünitede", sürpriz kartı ve durum.
+// HARİTA DEĞİL – ünite içi kendi yerleşimiyle.
 // ═══════════════════════════════════════════════════════════════════════════
-function UnitMap({ inf, theme, m, life, sel, wide, onSelect }: {
-  inf: UInfo; theme: KTheme; m: Mascot; life: Life; sel: KCard | null; wide: boolean; onSelect: (k: KCard) => void
+function UnitPage({ topic, inf, theme, childName, onStart, onBack }: {
+  topic: KidsTopic; inf: UInfo; theme: KTheme; childName: string
+  onStart: (k: KCard) => void; onBack: () => void
 }) {
-  const allDone = inf.status !== 'progress' && inf.status !== 'empty'
-  const orca = m.base === 'orca'
-  // Bütün duraklar hep görünür ve açık (30 Kasım); sıradaki durak öne çıkar
-  const shown = inf.stops
-  const g = geo(Math.max(shown.length, 1), 122, 175)   // alttaki süslerle son durak çakışmasın
-  const at = inf.focus && inf.status === 'progress' ? g.pts[shown.indexOf(inf.focus)] : allDone ? g.top : g.pts[0]
-  const ms = wide ? 84 : 66
-  const nearRight = at.x > g.vw / 2
-  const mx = nearRight ? at.x - 82 : at.x + 82
-  return (
-    <div style={{ position: 'relative', width: '100%', aspectRatio: `${g.vw} / ${g.vh}`, borderRadius: 32, overflow: 'hidden', background: theme.mapBg, boxShadow: `0 20px 40px -22px ${theme.shadow}` }}>
-      <svg aria-hidden="true" viewBox="0 0 400 140" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: 150 }}><path d="M0 70 Q100 18 210 60 T400 46 V140 H0Z" fill={theme.hill1} /><path d="M0 104 Q130 64 250 98 T400 86 V140 H0Z" fill={theme.hill2} /></svg>
-      <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '4%', top: 16, width: 74, opacity: 0.95 }} />
-      <img className="kd-floaty" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '6%', top: '34%', width: 58, opacity: 0.8 }} />
-      <img src={IMG(theme.deco[2])} alt="" style={{ position: 'absolute', right: '4%', bottom: 18, width: 76 }} />
-      <img src={IMG(theme.deco[1])} alt="" style={{ position: 'absolute', left: 4, top: '44%', width: 60 }} />
-      <img className="kd-twinkle" src={IMG(theme.deco[0])} alt="" style={{ position: 'absolute', left: '48%', top: '60%', width: 28 }} />
-      <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', left: '12%', top: '20%', width: 26, animationDelay: '1.4s' }} />
-
-      <svg aria-hidden="true" viewBox={`0 0 ${g.vw} ${g.vh}`} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
-        {shown.map((k, i) => {
-          const d = curve(i === 0 ? g.start : g.pts[i - 1], g.pts[i])
-          const passed = inf.done.includes(k)
-          return (
-            <g key={k}>
-              <path d={d} fill="none" stroke="#FFFFFF" strokeWidth="30" strokeLinecap="round" />
-              {passed
-                ? <path d={d} fill="none" stroke={theme.road} strokeWidth="10" strokeLinecap="round" />
-                : <path d={d} fill="none" stroke={theme.ring} strokeWidth="4" strokeLinecap="round" strokeDasharray="2 12" />}
-            </g>
-          )
-        })}
-        {allDone && shown.length > 0 && (
-          <g>
-            <path d={curve(g.pts[g.pts.length - 1], g.top)} fill="none" stroke="#FFFFFF" strokeWidth="30" strokeLinecap="round" />
-            <path d={curve(g.pts[g.pts.length - 1], g.top)} fill="none" stroke={inf.status === 'complete' ? theme.road : theme.ring} strokeWidth={inf.status === 'complete' ? 10 : 4} strokeLinecap="round" strokeDasharray={inf.status === 'complete' ? undefined : '2 12'} />
-          </g>
-        )}
-      </svg>
-
-      {allDone && (
-        <div className="kd-ndw" style={{ left: pct(g.top.x, g.vw), top: pct(g.top.y, g.vh), width: 76 }}>
-          <div className={'kd-nd' + (inf.status === 'complete' ? ' kd-popin' : '')} style={{ width: 76, height: 76, borderRadius: '50%', background: 'radial-gradient(circle,#FFF6D6 0%,#FFE7A3 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 12px 24px -10px rgba(183,121,31,.6)' }}>
-            <img src={IMG(inf.status === 'complete' ? 'trophy' : 'hourglass')} alt="" style={{ width: '62%', filter: inf.status === 'complete' ? 'none' : 'saturate(.9)' }} />
-          </div>
-          <span className="kd-tip">{inf.status === 'complete' ? 'Kupan burada!' : 'Öğretmenin bakıyor'}</span>
-        </div>
-      )}
-
-      {shown.map((k, i) => {
-        const s = STOP[k]
-        const p = g.pts[i]
-        const done = inf.done.includes(k)
-        const isFocus = k === inf.focus && inf.status === 'progress'
-        const size = isFocus ? (wide ? 96 : 86) : (wide ? 80 : 72)
-        const picked = sel === k
-        const tip = isFocus ? 'Sıradaki durak, hadi!' : done ? 'Bitti! Tekrar oynayabilirsin' : 'Buraya da girebilirsin'
-        return (
-          <div key={k} className="kd-ndw" style={{ left: pct(p.x, g.vw), top: pct(p.y, g.vh), width: size }}>
-            <button className={'kd-nd' + (isFocus ? ' kd-ring' : '')} onClick={e => { e.stopPropagation(); onSelect(k) }} aria-label={`${inf.stops.indexOf(k) + 1}. durak: ${s.label}${done ? ', bitti' : isFocus ? ', sıradaki' : ''}`}
-              style={{ width: size, height: size, borderRadius: '50%', border: `5px solid ${s.ring}`, outline: picked && wide ? `4px solid ${s.deep}55` : 'none', outlineOffset: 3, background: done ? s.tint : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: '0 12px 22px -10px rgba(60,30,90,.45)' }}>
-              <img src={IMG(s.img)} alt="" style={{ width: Math.round(size * 0.6), height: Math.round(size * 0.6) }} />
-            </button>
-            {done && <CheckBadge color={theme.ring} />}
-            <span className="kd-f" style={{ position: 'absolute', top: 'calc(100% + 5px)', left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '3px 11px', borderRadius: 999, background: isFocus ? s.deep : 'rgba(255,255,255,.92)', color: isFocus ? '#FFFFFF' : s.deep, fontSize: 14 }}>{s.label}</span>
-            <span className="kd-tip">{tip}</span>
-          </div>
-        )
-      })}
-
-      <MapActs m={m} life={life} orca={orca} />
-
-      <div style={{ position: 'absolute', left: pct(mx, g.vw), top: pct(at.y, g.vh), width: ms, transform: 'translate(-50%,-78%)', transition: 'left 1s cubic-bezier(.5,1.3,.5,1), top 1s cubic-bezier(.5,1.3,.5,1)', zIndex: 5 }}>
-        <MascotBtn m={m} life={life} style={{ width: ms }} />
-      </div>
-      {inf.status === 'empty' && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <span className="kd-f" style={{ padding: '12px 18px', borderRadius: 18, background: 'rgba(255,255,255,.92)', fontSize: 20, color: theme.ink }}>Bu konu hazırlanıyor</span>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function StopPanel({ k, inf, loading, onStart, onClose, sheet }: { k: KCard; inf: UInfo; loading: boolean; onStart: (k: KCard) => void; onClose?: () => void; sheet?: boolean }) {
-  const s = STOP[k]
-  const done = inf.done.includes(k)
-  const state = done ? 'BİTTİ' : k === inf.focus ? 'SIRADAKİ' : 'AÇIK'
-  const btn = loading ? 'Hazırlanıyor…' : done ? 'Tekrar oyna' : 'Başla'
-  const desc = s.desc
-  return (
-    <div className={sheet ? 'kd-sheet' : undefined} style={sheet
-      ? { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 91, borderRadius: '32px 32px 0 0', background: '#FFFFFF', overflow: 'hidden', boxShadow: '0 -20px 40px -20px rgba(40,20,60,.5)' }
-      : { display: 'flex', flexDirection: 'column', borderRadius: 30, background: '#FFFFFF', overflow: 'hidden', boxShadow: '0 18px 36px -20px rgba(60,30,90,.35)' }}
-      onClick={e => e.stopPropagation()}>
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 14, padding: sheet ? '24px 20px 18px' : 20, background: s.tint }}>
-        {sheet && <span aria-hidden="true" style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', width: 44, height: 5, borderRadius: 99, background: 'rgba(40,20,60,.2)' }} />}
-        <div key={k} className="kd-popin" style={{ width: 88, height: 88, flexShrink: 0, borderRadius: 28, background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 20px -12px rgba(60,30,90,.5)' }}>
-          <img src={IMG(s.img)} alt="" style={{ width: 62, height: 62 }} />
-        </div>
-        <div style={{ minWidth: 0 }}>
-          <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 999, background: '#FFFFFF', color: s.deep, fontSize: 12, fontWeight: 800, letterSpacing: '.05em' }}>ADIM {inf.stops.indexOf(k) + 1} / {inf.stops.length} · {state}</span>
-          <h2 className="kd-f" style={{ fontSize: 28, marginTop: 8, color: s.deep }}>{s.label}</h2>
-          <p style={{ margin: '4px 0 0', fontSize: 15, fontWeight: 800, color: '#2A1838' }}>{s.sub}</p>
-        </div>
-      </div>
-      <div style={{ padding: sheet ? '18px 20px 26px' : '18px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <p style={{ margin: 0, fontSize: 16, fontWeight: 700, lineHeight: 1.45, color: '#4E4060' }}>{desc}</p>
-        <button className="kd-btn kd-f" disabled={loading} onClick={() => onStart(k)} style={{ minHeight: 58, borderRadius: 18, background: s.deep, color: '#FFFFFF', fontSize: 21, boxShadow: '0 12px 20px -10px rgba(40,20,60,.6)' }}>{btn}</button>
-        {onClose && <button onClick={onClose} style={{ minHeight: 46, border: 'none', borderRadius: 14, background: 'transparent', fontSize: 16, fontWeight: 800, color: '#5E4A6E', cursor: 'pointer' }}>Haritaya dön</button>}
-      </div>
-    </div>
-  )
-}
-
-function UnitPage({ topic, inf, theme, m, life, wide, sel, onSelect, onStart, onBack }: {
-  topic: KidsTopic; inf: UInfo; theme: KTheme; m: Mascot; life: Life; wide: boolean; sel: KCard | null
-  onSelect: (k: KCard | null) => void; onStart: (k: KCard) => void; onBack: () => void
-}) {
-  const panelK = sel ?? inf.focus ?? inf.done[inf.done.length - 1] ?? null
-  const banner = inf.status === 'waiting'
-    ? { img: 'hourglass', text: 'Harika! Bütün durakları bitirdin. Öğretmenin bakıyor, kupan yolda!' }
-    : inf.status === 'complete' ? { img: 'trophy', text: 'Öğretmenin onayladı! Yeni bir ünite açıldı.' }
+  const total = inf.stops.length
+  const pct = total ? Math.round((inf.done.length / total) * 100) : 0
+  const status = inf.status === 'waiting'
+    ? { img: 'hourglass', title: 'Hepsini bitirdin!', text: 'Öğretmenin bakıyor, kupan yolda.' }
+    : inf.status === 'complete' ? { img: 'trophy', title: 'Öğretmenin onayladı!', text: 'Yeni bir ünite açıldı.' }
     : null
   return (
-    <div className="kd" style={{ background: theme.page, color: theme.ink }} onClick={() => { if (!wide && sel) onSelect(null) }}>
+    <div className="kd" style={{ background: theme.page, color: theme.ink }}>
       <KidsStyle />
       <div style={{ position: 'relative', padding: '18px 20px 48px', background: theme.unitTop, overflow: 'hidden' }}>
-        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '30%', top: 8, width: 80, opacity: 0.85 }} />
+        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '34%', top: 8, width: 80, opacity: 0.85 }} />
         <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', right: 22, bottom: 30, width: 30 }} />
-        <div className="kd-wrap" style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <RoundBack onClick={onBack} label="Panele dön" />
-              <span style={{ padding: '4px 10px', borderRadius: 10, background: 'rgba(255,255,255,.6)', fontSize: 12, fontWeight: 800, color: theme.sub, letterSpacing: '.05em' }}>{topic.id}</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 14px 6px 8px', borderRadius: 999, background: '#FFFFFF', fontWeight: 800, fontSize: 16, boxShadow: '0 6px 14px -8px rgba(40,20,60,.4)' }} aria-label={`${inf.done.length} / ${inf.stops.length} durak`}>
-              <img src={IMG('paws')} alt="" style={{ width: 28, height: 28 }} />{inf.done.length} / {inf.stops.length}
+        <div className="kd-wrap kd-uhead" style={{ position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+            <RoundBack onClick={onBack} label="Panele dön" />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 800, color: theme.accent, letterSpacing: '.03em' }}>Ünite {topic.index + 1}</div>
+              <h1 className="kd-f" style={{ fontSize: 'clamp(30px, 8vw, 42px)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span aria-hidden="true" style={{ fontSize: '0.9em' }}>{topic.icon}</span>{topic.title}
+              </h1>
+              <p style={{ margin: '4px 0 0', fontSize: 17, fontWeight: 700, color: theme.sub }}>Merhaba {childName}! Hadi başlayalım.</p>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
-            <span className="kd-bob" style={{ fontSize: 56, lineHeight: 1 }} aria-hidden="true">{topic.icon}</span>
-            <div style={{ minWidth: 0 }}>
-              <h1 className="kd-f" style={{ fontSize: 'clamp(30px, 8vw, 40px)', fontWeight: 700 }}>{topic.title}</h1>
-              <p style={{ margin: '4px 0 0', fontSize: 17, fontWeight: 700, color: theme.sub }}>{topic.subtitle ? `${topic.subtitle} · ` : ''}{m.label === 'Kedi' ? 'kediyi' : 'orkayı'} takip et, durakları bitir</p>
+          <div style={{ minWidth: 200, padding: '12px 18px', borderRadius: 22, background: 'rgba(255,255,255,.75)', boxShadow: '0 6px 14px -8px rgba(40,20,60,.35)' }} aria-label={`İlerleme: ${inf.done.length} / ${total}`}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span style={{ fontWeight: 800, fontSize: 15, color: theme.sub, display: 'flex', alignItems: 'center', gap: 6 }}><img src={IMG('paws')} alt="" style={{ width: 24, height: 24 }} />İlerleme</span>
+              <span className="kd-f" style={{ fontSize: 26 }}>{inf.done.length} / {total}</span>
+            </div>
+            <div style={{ height: 10, borderRadius: 999, background: theme.accentSoft, marginTop: 8, overflow: 'hidden' }}>
+              <div style={{ width: `${pct}%`, height: '100%', borderRadius: 999, background: theme.ring, transition: 'width .5s ease' }} />
             </div>
           </div>
         </div>
       </div>
 
       <div className="kd-wrap">
-        <div className="kd-ubody">
+        <div className="kd-ubody kd-ulist">
+          {/* Sol: durak listesi */}
+          <div className="kd-col" style={{ position: 'relative', gap: 14 }}>
+            <div aria-hidden="true" className="kd-sline" style={{ position: 'absolute', top: 34, bottom: 34, width: 4, borderRadius: 4, background: theme.road, opacity: 0.7 }} />
+            {inf.stops.map((k, i) => {
+              const s = STOP[k]
+              const done = inf.done.includes(k)
+              const focus = k === inf.focus && inf.status === 'progress'
+              const loading = topic[k].state !== 'ok'
+              const tag = loading ? 'Hazırlanıyor' : done ? 'Bitti ✓' : focus ? 'Başla' : 'Aç'
+              return (
+                <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
+                  <span aria-hidden="true" className={'kd-sdot' + (focus ? ' kd-ring' : '')} style={{ ['--kd-ring' as string]: theme.ring + '88', flex: '0 0 auto', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? theme.ring : '#FFFFFF', border: `4px solid ${done || focus ? theme.ring : theme.accentSoft}`, color: '#FFFFFF', fontWeight: 900, fontSize: 18, zIndex: 1 }}>
+                    {done ? '✓' : <span style={{ width: 12, height: 12, borderRadius: '50%', background: focus ? theme.ring : 'transparent' }} />}
+                  </span>
+                  <button className="kd-tap kd-lift" disabled={loading} onClick={() => onStart(k)}
+                    aria-label={`${i + 1}. durak: ${s.label}${done ? ', bitti' : focus ? ', sıradaki' : ''}`}
+                    style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '12px 12px', borderRadius: 24, background: focus ? theme.accentSoft : '#FFFFFF', border: `3px solid ${focus ? theme.ring : 'transparent'}`, boxShadow: `0 12px 26px -20px ${theme.shadow}` }}>
+                    <span className="kd-sico" style={{ flex: '0 0 auto', background: s.tint, border: `3px solid ${s.ring}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <img src={IMG(s.img)} alt="" />
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span className="kd-f kd-stitle" style={{ display: 'block', color: theme.ink }}>{i + 1}. {s.label}</span>
+                      <span className="kd-ssub" style={{ display: 'block', fontWeight: 700, color: theme.sub, marginTop: 2 }}>{s.sub}</span>
+                    </span>
+                    <span className="kd-f kd-stag" style={{ flex: '0 0 auto', textAlign: 'center', borderRadius: 999,
+                      background: focus ? theme.accent : done ? s.tint : '#FFFFFF', color: focus ? '#FFFFFF' : done ? s.deep : theme.accent,
+                      border: focus ? 'none' : `2px solid ${done ? s.ring : theme.accentSoft}` }}>{tag}</span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Sağ: ünite görseli, açıklama, sürpriz, durum */}
           <div className="kd-col">
-            {banner && (
-              <div className="kd-pop" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderRadius: 22, background: '#FFFFFF', boxShadow: `0 14px 30px -20px ${theme.shadow}` }}>
-                <img src={IMG(banner.img)} alt="" style={{ width: 40, height: 40 }} />
-                <span className="kd-f" style={{ fontSize: 19, lineHeight: 1.25 }}>{banner.text}</span>
+            <div aria-hidden="true" style={{ aspectRatio: '4 / 3', borderRadius: 28, background: `linear-gradient(160deg, #FFFFFF 0%, ${theme.accentSoft} 100%)`, border: `3px solid ${theme.accentSoft}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+              <span className="kd-bob" style={{ fontSize: 'clamp(96px, 18vw, 150px)', lineHeight: 1 }}>{topic.icon}</span>
+            </div>
+            {status && (
+              <div className="kd-pop" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '16px 18px', borderRadius: 24, background: '#FFFFFF', border: `3px solid ${theme.ring}`, boxShadow: `0 14px 30px -20px ${theme.shadow}` }}>
+                <img src={IMG(status.img)} alt="" style={{ width: 48, height: 48 }} />
+                <div>
+                  <div className="kd-f" style={{ fontSize: 21 }}>{status.title}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: theme.sub, marginTop: 2 }}>{status.text}</div>
+                </div>
               </div>
             )}
-            <UnitMap inf={inf} theme={theme} m={m} life={life} sel={sel} wide={wide} onSelect={k => onSelect(k)} />
-          </div>
-          {wide && (
-            <div className="kd-col">
-              {panelK && <StopPanel k={panelK} inf={inf} loading={topic[panelK].state !== 'ok'} onStart={onStart} />}
+            {topic.subtitle && (
+              <div style={{ padding: '16px 20px', borderRadius: 24, background: theme.accentSoft }}>
+                <div className="kd-f" style={{ fontSize: 21 }}>Bu ünitede</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: theme.sub, marginTop: 4 }}>{topic.subtitle}</div>
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', borderRadius: 24, background: '#FFFFFF', border: `2px solid ${theme.accentSoft}` }}>
+              <span style={{ flex: '0 0 auto', width: 56, height: 56, borderRadius: 18, background: theme.accentSoft, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <img className={inf.gift ? undefined : 'kd-wig'} src={IMG('gift')} alt="" style={{ width: 36, height: 36 }} />
+              </span>
+              <div>
+                <div className="kd-f" style={{ fontSize: 20 }}>{inf.gift ? 'Sürprizini açtın!' : 'Bir sürpriz saklı'}</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: theme.sub, marginTop: 2 }}>{inf.gift ? 'Hediyen yuvada seni bekliyor.' : 'Bütün durakları bitirince açılır.'}</div>
+              </div>
             </div>
-          )}
+          </div>
         </div>
       </div>
-
-      {!wide && sel && (
-        <>
-          <div className="kd-fade" onClick={() => onSelect(null)} style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(40,20,60,.38)' }} />
-          <StopPanel k={sel} inf={inf} loading={topic[sel].state !== 'ok'} onStart={onStart} onClose={() => onSelect(null)} sheet />
-        </>
-      )}
     </div>
   )
 }
@@ -1654,9 +1603,8 @@ function KidsShadowing({ topic, onBack, onDone }: { topic: KidsTopic; onBack: ()
 // Panelin tamamı: ana ekran → konu haritası → kart; yuva. Telefonun geri tuşu
 // bir üst ekrana döner; geri dönünce ekran kaldığı kaydırma yerinden açılır.
 // ═══════════════════════════════════════════════════════════════════════════
-// direct: kart ana ekrandan (Devam et) açıldı → geri dönünce ana ekrana
-type Nav = { topic: string | null; card: KCard | null; nest: boolean; direct?: boolean }
-const depthOf = (n: Nav) => (n.card ? (n.direct ? 1 : 2) : n.topic || n.nest ? 1 : 0)
+type Nav = { topic: string | null; card: KCard | null; nest: boolean }
+const depthOf = (n: Nav) => (n.card ? 2 : n.topic || n.nest ? 1 : 0)
 const HOME: Nav = { topic: null, card: null, nest: false }
 
 export function KidsArea({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll }: {
@@ -1711,7 +1659,6 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   }, [persist, uid])
 
   const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(null)
-  const [sel, setSel] = useState<KCard | null>(null)
 
   const vis = useMemo(() => visibleTopics(topics, done), [topics, done])
   const counts = useMemo(() => countRewards(topics, done, m), [topics, done, m])
@@ -1721,16 +1668,14 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   const tInf = topic ? unitInfo(topic, done) : null
   // Konu tablodan kalktıysa ya da kilitlendiyse ana ekrana dön
   useEffect(() => { if (nav.topic && (!topic || topic.locked)) setNav(HOME) }, [nav.topic, topic])
-  useEffect(() => { setSel(null) }, [nav.topic, nav.card])
 
   // Kutlanmamış, öğretmenin "tamam" dediği konu (kart açık değilken gösterilir)
   const finaleTopic = !nav.card && !surprise && !nav.nest ? vis.find(v => v.inf.status === 'complete' && !v.inf.celebrated)?.t ?? null : null
   const grewTo = finaleTopic && stageOf(counts.trophies) > stageOf(counts.trophies - 1) ? m.stages[stageOf(counts.trophies)] : null
 
   const showSurprise = !!surprise && !nav.card
-  const sheetOpen = !wide && !!sel
   const actsKey = nav.card ? '' : nav.topic ? (m.base === 'orca' ? 'toy,peek,sound,scratch' : 'toy,peek,scratch,sound') : 'hop,sound'
-  const life = useMascotLife(actsKey, showSurprise || !!finaleTopic || sheetOpen || !!nav.card)
+  const life = useMascotLife(actsKey, showSurprise || !!finaleTopic || !!nav.card)
 
   useLayoutEffect(() => {
     const d = depthOf(nav)
@@ -1751,7 +1696,7 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
     try { window.history.pushState({ ncKids: depthOf(next) }, ''); pushed.current++ } catch { /* yoksa yalnızca ekran değişir */ }
     setNav(next)
   }
-  const up = (n: Nav): Nav => (n.card && !n.direct ? { topic: n.topic, card: null, nest: false } : HOME)
+  const up = (n: Nav): Nav => (n.card ? { topic: n.topic, card: null, nest: false } : HOME)
   function back() {
     if (pushed.current > 0) { try { window.history.back(); return } catch { /* aşağıda */ } }
     setNav(up(navRef.current))
@@ -1810,9 +1755,8 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   if (topic && tInf) {
     return pokeRoot(
       <>
-        <UnitPage topic={topic} inf={tInf} theme={theme} m={m} life={life} wide={wide} sel={sel}
-          onSelect={k => { life.poke(); setSel(k) }}
-          onStart={k => { setSel(null); open({ topic: topic.id, card: k, nest: false }) }}
+        <UnitPage topic={topic} inf={tInf} theme={theme} childName={childName}
+          onStart={k => { life.poke(); open({ topic: topic.id, card: k, nest: false }) }}
           onBack={back} />
         {overlays}
       </>
@@ -1824,7 +1768,6 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
         brainItems={brainItems} brainStatus={brainStatus} unut={unut} showMemory={showMemory}
         onBrain={onBrain} onMemory={onMemory} onExit={onExit}
         onTopic={id => open({ topic: id, card: null, nest: false })}
-        onContinue={(id, k) => open({ topic: id, card: k, nest: false, direct: true })}
         onNest={() => open({ topic: null, card: null, nest: true })} />
       {overlays}
     </>
