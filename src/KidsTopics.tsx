@@ -6,21 +6,27 @@
 //     cocuk      – kime görünür: omur / oztug / ikisi (boşsa ikisi)
 //     tarih      – bu tarihten itibaren 14 gün "Yeni" sayılır
 //     simge      – konunun simgesi (tek emoji)
-//     onay       – öğretmen onayı: "tamam" (konu anlaşıldı) / "devam" (bir tur daha)
+//     onay       – öğretmen onayı: onay kutusu işaretli (TRUE / evet / 1 / doğru)
+//                  ya da eski "tamam" = konu anlaşıldı; boş ya da başka = bekliyor
 //     kitap_kodu – şimdilik haritada kullanılmıyor (kitap görev değil)
 // Konu listesini App.tsx hazırlar (buildKidsTopics); bu dosya gösterir,
 // öğrenci etkinliğine sayı yazar ve durakları kids_progress tablosuna kaydeder
 // (kidsStore.ts). Kırmızı hiçbir yerde kullanılmaz; ceza yok, yalnızca ödül.
 //
-// İşleyiş (Hatice, 27 Kasım):
-//   • Ünite = oyun haritası. Duraklar: Grammar → Dinle → Dictation → Shadowing
-//     → Drill (içeriği olanlar). Bitirilenler ve SIRADAKİ durak görünür;
-//     sonrakiler ve yolları hiç görünmez, ilerledikçe açılır.
-//   • Her durağın ilk bitişinde sürpriz kutusu → maskota ödül.
-//   • Bütün duraklar bitince "Öğretmenin bakıyor". Units'te onay = "tamam"
-//     yazılınca büyük kutlama + kupa, maskot büyür. "devam" = Drill bir tur daha.
-//   • Ana ekrandaki konu haritasında da yalnızca geçilen konular + sıradaki
-//     konu görünür. Durakları biten (öğretmen bakıyor) konu bir sonrakini açar.
+// İşleyiş (Hatice, 27 Kasım; 30 Kasım'da güncellendi):
+//   • Ünite = oyun haritası, YUKARIDAN AŞAĞI. Duraklar: Sahne → Grammar →
+//     Shadowing → Dictation → Drill → Çeviri (içeriği olanlar). Sahne kartının
+//     iç kimliği "listen" (eski kayıtlar bu adla). Çeviri = Drill tablosundaki
+//     cue_response maddeleri (Drill'den çıktı), iç kimliği "translate".
+//   • Bütün duraklar hep görünür ve açık; sıradaki durak öne çıkar.
+//   • Ünite başına TEK hediye: bütün duraklar ilk kez bitince sürpriz kutusu
+//     (kids_progress'te "hediye" satırı). Hediye ünite sırasıyla değişir.
+//   • Bütün duraklar bitince "Öğretmenin bakıyor"; çocuk istediği durağa
+//     yeniden girebilir, yeni üniteye geçemez. Units'te onay işaretlenince
+//     büyük kutlama + kupa, maskot büyür.
+//   • Ana ekrandaki konu haritasında yalnızca geçilen konular + sıradaki
+//     konu görünür; yeni ünite öğretmen onayıyla açılır. Üniteye giriş yalnızca haritadan; ana ekrandaki kart
+//     çocuğu doğrudan sıradaki durağa götürür (Devam et).
 //   • Görseller: Microsoft Fluent Emoji 3D (MIT), public/kids/ klasöründe.
 //     Orka görseli Fluent balinasından boyandı – kendi maskotumuz gelince değişecek.
 
@@ -53,12 +59,13 @@ export interface KidsTopic {
   date: number | null
   locked: boolean
   bookCode: string
-  approval: 'tamam' | 'devam' | ''   // Units'teki "onay" sütunu
+  approval: 'tamam' | ''   // Units'teki "onay" sütunu (onay kutusu)
   grammar: { state: KState; slots: KGrammarSlot[] }
   listen: { state: KState; url: string; segments: KSeg[] }
   dictation: { state: KState; url: string; segments: KSeg[]; namesShow?: string[]; namesAsk?: string[] }   // names*: Units'teki dictation_goster / dictation_sor
   shadowing: { state: KState; url: string; segments: KSeg[]; clips: string[]; speech?: boolean }   // speech: Units'teki shadowing_konusma (boş = açık)
   drill: { state: KState; items: KDrillItem[] }
+  translate: { state: KState; items: KDrillItem[] }   // Drill tablosundaki cue_response maddeleri
 }
 
 export type HintPart = { word: string; kind: 'ok' | 'hint' | 'mask' }
@@ -138,25 +145,28 @@ const THEMES: Record<ChildArea, KTheme> = {
 }
 
 // ── Duraklar ─────────────────────────────────────────────────────────────────
-const ORDER = ['grammar', 'listen', 'dictation', 'shadowing', 'drill'] as const
+// "listen" = Sahne kartı (iç kimlik eski kayıtlar için değişmedi)
+const ORDER = ['listen', 'grammar', 'shadowing', 'dictation', 'drill', 'translate'] as const
 type KCard = typeof ORDER[number]
 const STOP: Record<KCard, { label: string; sub: string; img: string; ring: string; tint: string; deep: string; desc: string }> = {
   grammar: { label: 'Grammar', sub: 'Kuralı öğren', img: 'books', ring: '#B9A4FF', tint: '#F0EAFF', deep: '#5B3FC4', desc: 'Kısa bir kural, bol örnek. Cümlelerin yanındaki düğmeye dokun, dinleyerek öğren.' },
-  listen: { label: 'Dinle', sub: 'Dinle ve izle', img: 'headphone', ring: '#8CCBFF', tint: '#E6F4FF', deep: '#1F6AA8', desc: 'Ünitenin cümlelerini dinle, yazıyı takip et. Sonuna kadar dinleyince durak biter.' },
+  listen: { label: 'Sahne', sub: 'Hikâyeyi izle ve dinle', img: 'headphone', ring: '#8CCBFF', tint: '#E6F4FF', deep: '#1F6AA8', desc: 'Hikâyeyi izle, yazıyı takip et. Sonuna kadar izleyince durak biter.' },
   dictation: { label: 'Dictation', sub: 'Dinle ve yaz', img: 'pencil', ring: '#FFD66B', tint: '#FFF6D6', deep: '#8A5A0B', desc: 'Duyduğun cümleyi yaz. Takılırsan ipucu gelir.' },
   shadowing: { label: 'Shadowing', sub: 'Dinle ve tekrar et', img: 'mic', ring: '#7FE0C2', tint: '#E2FAF3', deep: '#137259', desc: 'Cümleyi dinle, aynı melodiyle sen de yüksek sesle söyle.' },
   drill: { label: 'Drill', sub: 'Oyna ve pekiştir', img: 'target', ring: '#FF9FCF', tint: '#FFE3F1', deep: '#B8236F', desc: 'Cümleleri sen kur. Her doğru cevapta yıldız kazanırsın.' },
+  translate: { label: 'Çeviri', sub: 'Bunu İngilizce yaz', img: 'speech', ring: '#FFB98F', tint: '#FFEEE3', deep: '#B4501C', desc: 'Türkçe cümleyi oku, İngilizcesini sen yaz. Her doğru cevapta yıldız kazanırsın.' },
 }
 // Kart ekranlarının renkleri (eski CARD_META ile aynı adlar)
 const CARD_META: Record<KCard, { label: string; sub: string; bg: string }> = {
   grammar: { label: 'Grammar', sub: 'Kuralı öğren', bg: STOP.grammar.deep },
-  listen: { label: 'Dinle', sub: 'Video ve ses', bg: STOP.listen.deep },
+  listen: { label: 'Sahne', sub: 'Hikâyeyi izle ve dinle', bg: STOP.listen.deep },
   dictation: { label: 'Dictation', sub: 'Dinle ve yaz', bg: STOP.dictation.deep },
   drill: { label: 'Drill', sub: 'Oyna ve pekiştir', bg: STOP.drill.deep },
   shadowing: { label: 'Shadowing', sub: 'Dinle ve tekrar et', bg: STOP.shadowing.deep },
+  translate: { label: 'Çeviri', sub: 'Bunu İngilizce yaz', bg: STOP.translate.deep },
 }
 // Öğrenci etkinliğindeki kart adları (StudentActivity.tsx ile aynı)
-const ACT_CARD: Record<KCard, string> = { grammar: 'grammar', listen: 'audio', dictation: 'dictation', drill: 'drill', shadowing: 'shadowing' }
+const ACT_CARD: Record<KCard, string> = { grammar: 'grammar', listen: 'audio', dictation: 'dictation', drill: 'drill', shadowing: 'shadowing', translate: 'translate' }
 
 // ── Maskotlar ────────────────────────────────────────────────────────────────
 interface Reward { img: string; name: string }
@@ -164,7 +174,7 @@ interface Mascot {
   base: string; happy: string; play: string; heartImg: string; toy: string; sound: string; label: string
   my: string; to: string; of: string; give: string   // Kedin / Kedine / Kedinin / Kediye ver
   stages: [string, string, string]
-  rewards: Record<KCard, Reward>
+  rewards: Reward[]   // ünite başına tek hediye; ünite sırasıyla dönerek
   guests: Reward[]
 }
 const MASCOTS: Record<ChildArea, Mascot> = {
@@ -172,27 +182,21 @@ const MASCOTS: Record<ChildArea, Mascot> = {
     base: 'cat', happy: 'cat-heart', play: 'cat-grin', heartImg: 'heart-pink', toy: 'yarn', sound: 'Miyav!', label: 'Kedi',
     my: 'Kedin', to: 'Kedine', of: 'Kedinin', give: 'Kediye ver',
     stages: ['Yeni doğmuş yavru kedi', 'Yavru kedi', 'Genç kedi'],
-    rewards: {
-      grammar: { img: 'fish', name: 'Balık' }, listen: { img: 'milk', name: 'Süt' }, dictation: { img: 'yarn', name: 'Yün yumağı' },
-      shadowing: { img: 'bell', name: 'Zil' }, drill: { img: 'ribbon', name: 'Kurdele' },
-    },
+    rewards: [{ img: 'fish', name: 'Balık' }, { img: 'milk', name: 'Süt' }, { img: 'yarn', name: 'Yün yumağı' }, { img: 'bell', name: 'Zil' }, { img: 'ribbon', name: 'Kurdele' }],
     guests: [{ img: 'dog', name: 'Yavru köpek' }, { img: 'rabbit', name: 'Tavşan' }, { img: 'hatch', name: 'Civciv' }],
   },
   child_oztug: {
     base: 'orca', happy: 'orca', play: 'orca', heartImg: 'heart-blue', toy: 'bubbles', sound: 'Fışşş!', label: 'Orka',
     my: "Orka'n", to: "Orka'na", of: "Orka'nın", give: "Orka'ya ver",
     stages: ['Yeni doğmuş orka', 'Yavru orka', 'Genç orka'],
-    rewards: {
-      grammar: { img: 'fish', name: 'Balık' }, listen: { img: 'squid', name: 'Kalamar' }, dictation: { img: 'shell', name: 'Deniz kabuğu' },
-      shadowing: { img: 'coral', name: 'Mercan' }, drill: { img: 'bubbles', name: 'Baloncuk' },
-    },
+    rewards: [{ img: 'fish', name: 'Balık' }, { img: 'squid', name: 'Kalamar' }, { img: 'shell', name: 'Deniz kabuğu' }, { img: 'coral', name: 'Mercan' }, { img: 'bubbles', name: 'Baloncuk' }],
     guests: [{ img: 'dolphin', name: 'Yunus' }, { img: 'seal', name: 'Fok' }, { img: 'tropical', name: 'Renkli balık' }],
   },
 }
 
 // ── Ünite durumu ─────────────────────────────────────────────────────────────
-type UStatus = 'empty' | 'progress' | 'waiting' | 'again' | 'complete'
-interface UInfo { stops: KCard[]; done: KCard[]; next: KCard | null; focus: KCard | null; status: UStatus; celebrated: boolean }
+type UStatus = 'empty' | 'progress' | 'waiting' | 'complete'
+interface UInfo { stops: KCard[]; done: KCard[]; next: KCard | null; focus: KCard | null; status: UStatus; celebrated: boolean; gift: boolean }
 function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
   const stops = ORDER.filter(k => t[k].state === 'ok' || t[k].state === 'loading')
   const dn = stops.filter(k => done.has(stepKey(t.id, k)))
@@ -200,45 +204,48 @@ function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
   let status: UStatus
   if (stops.length === 0) status = 'empty'
   else if (next) status = 'progress'
-  else status = t.approval === 'tamam' ? 'complete' : t.approval === 'devam' ? 'again' : 'waiting'
-  const focus = next ?? (status === 'again' ? (stops.includes('drill') ? 'drill' : stops[stops.length - 1]) : null)
-  return { stops, done: dn, next, focus, status, celebrated: done.has(stepKey(t.id, 'kutlama')) }
+  else status = t.approval === 'tamam' ? 'complete' : 'waiting'
+  return { stops, done: dn, next, focus: next, status, celebrated: done.has(stepKey(t.id, 'kutlama')), gift: done.has(stepKey(t.id, 'hediye')) }
 }
-// Konu haritasında görünenler: geçilen konular + sıradaki konu (sonrası gizli)
+// Ünitenin hediyesi: maskotun hediye listesinden ünite sırasıyla
+const giftIndex = (t: KidsTopic, m: Mascot) => ((t.index % m.rewards.length) + m.rewards.length) % m.rewards.length
+// Konu haritasında görünenler: geçilen konular + sıradaki konu (sonrası gizli).
+// Yeni ünite yalnızca öğretmen onaylayınca açılır (30 Kasım): öğretmen
+// bakarken çocuk o ünitede kalır, durakları yeniden oynayabilir.
 function visibleTopics(topics: KidsTopic[], done: Set<string>): { t: KidsTopic; inf: UInfo }[] {
   const out: { t: KidsTopic; inf: UInfo }[] = []
   for (const t of topics) {
     if (t.locked) continue
     const inf = unitInfo(t, done)
     out.push({ t, inf })
-    if (inf.status === 'progress' || inf.status === 'empty') break
+    if (inf.status !== 'complete') break
   }
   return out
 }
-interface Counts { per: Record<KCard, number>; total: number; trophies: number }
-function countRewards(topics: KidsTopic[], done: Set<string>): Counts {
-  const per: Record<KCard, number> = { grammar: 0, listen: 0, dictation: 0, shadowing: 0, drill: 0 }
-  for (const k of done) {
-    const step = k.slice(k.lastIndexOf('|') + 1) as KCard
-    if (step in per) per[step]++
-  }
+// per: maskotun hediye listesindeki sırayla, her hediyeden kaç tane
+interface Counts { per: number[]; total: number; trophies: number }
+function countRewards(topics: KidsTopic[], done: Set<string>, m: Mascot): Counts {
+  const per = m.rewards.map(() => 0)
+  for (const t of topics) if (done.has(stepKey(t.id, 'hediye'))) per[giftIndex(t, m)]++
   const trophies = topics.filter(t => !t.locked && unitInfo(t, done).status === 'complete').length
-  const total = per.grammar + per.listen + per.dictation + per.shadowing + per.drill
+  const total = per.reduce((a, b) => a + b, 0)
   return { per, total, trophies }
 }
 const stageOf = (trophies: number) => (trophies >= 3 ? 2 : trophies >= 1 ? 1 : 0)
 const STAGE_SCALE = [0.72, 0.86, 1]
 
-// ── Harita geometrisi (dikey zikzak yol) ─────────────────────────────────────
+// ── Harita geometrisi (dikey zikzak yol, YUKARIDAN AŞAĞI) ────────────────────
+// İlk durak en üstte; yol aşağı iner. "top" = yolun sonu (kupa / kum saati),
+// adı eski; artık en altta duruyor. endRoom: son duraktan sonra alttaki boşluk.
 interface Pt { x: number; y: number }
 interface Geo { vw: number; vh: number; pts: Pt[]; top: Pt; start: Pt }
-function geo(n: number, step = 122, topRoom = 175): Geo {
+function geo(n: number, step = 122, endRoom = 175): Geo {
   const vw = 360
-  const vh = 110 + Math.max(0, n - 1) * step + topRoom
-  const pts = Array.from({ length: n }, (_, i) => ({ x: i % 2 === 0 ? 96 : 264, y: vh - 110 - i * step }))
-  return { vw, vh, pts, top: { x: n % 2 === 0 ? 96 : 264, y: 82 }, start: { x: 34, y: vh - 6 } }
+  const vh = 110 + Math.max(0, n - 1) * step + endRoom
+  const pts = Array.from({ length: n }, (_, i) => ({ x: i % 2 === 0 ? 96 : 264, y: 110 + i * step }))
+  return { vw, vh, pts, top: { x: n % 2 === 0 ? 96 : 264, y: vh - 82 }, start: { x: 34, y: 6 } }
 }
-const curve = (a: Pt, b: Pt) => `M${a.x} ${a.y} C ${a.x} ${a.y - 72}, ${b.x} ${b.y + 72}, ${b.x} ${b.y}`
+const curve = (a: Pt, b: Pt) => `M${a.x} ${a.y} C ${a.x} ${a.y + 72}, ${b.x} ${b.y - 72}, ${b.x} ${b.y}`
 const pct = (v: number, of: number) => `${(v / of) * 100}%`
 
 // Geniş ekran (tablet yatay / bilgisayar)
@@ -665,9 +672,10 @@ function Hearts({ n, img }: { n: number; img: string }) {
   )
 }
 const happyText = (n: number) => (n >= 5 ? 'Çok çok mutlu!' : n >= 3 ? 'Çok mutlu' : n >= 1 ? 'Mutlu' : 'Seni bekliyor')
-// Mutluluk yalnızca artar (ceza yok): her iki ödülde bir kalp, en çok 5
+// Mutluluk yalnızca artar (ceza yok): her hediyede bir kalp, en çok 5
+// (30 Kasım: hediye artık ünite başına bir tane)
 function happinessOf(total: number): number {
-  return total <= 0 ? 0 : Math.min(5, 1 + Math.floor(total / 2))
+  return total <= 0 ? 0 : Math.min(5, total)
 }
 
 function BrainCard({ theme, items, status, onOpen }: { theme: KTheme; items: MemoryItem[]; status: string; onOpen: () => void }) {
@@ -729,7 +737,7 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
         const isCur = t.id === current
         const frac = inf.stops.length ? inf.done.length / inf.stops.length : 0
         const size = isCur ? 96 : 80
-        const tip = inf.status === 'complete' ? 'Bitti! Kupanı kazandın' : inf.status === 'waiting' ? 'Öğretmenin bakıyor' : inf.status === 'again' ? 'Bir tur daha!' : inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${inf.done.length}/${inf.stops.length}`
+        const tip = inf.status === 'complete' ? 'Bitti! Kupanı kazandın' : inf.status === 'waiting' ? 'Öğretmenin bakıyor' : inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${inf.done.length}/${inf.stops.length}`
         return (
           <div key={t.id} className="kd-ndw" style={{ left: pct(p.x, g.vw), top: pct(p.y, g.vh), width: size }}>
             <button className={'kd-nd' + (isCur ? ' kd-ring' : '')} onClick={() => onTopic(t.id)} aria-label={`${t.title}: ${tip}`}
@@ -740,7 +748,7 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
               </svg>
               <span style={{ position: 'relative', fontSize: size * 0.48, lineHeight: 1 }}>{t.icon}</span>
               {inf.status === 'complete' && <img src={IMG('trophy')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 34 }} />}
-              {(inf.status === 'waiting' || inf.status === 'again') && <img src={IMG('hourglass')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 30 }} />}
+              {inf.status === 'waiting' && <img src={IMG('hourglass')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 30 }} />}
             </button>
             <span className="kd-f" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '4px 12px', borderRadius: 999, background: isCur ? theme.accent : 'rgba(255,255,255,.92)', color: isCur ? '#FFFFFF' : theme.ink, fontSize: 15 }}>{t.title}</span>
             <span className="kd-tip">{tip}</span>
@@ -751,16 +759,18 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
   )
 }
 
-function KidsHome({ childName, theme, m, life, vis, current, counts, preview, brainItems, brainStatus, unut, showMemory, onBrain, onMemory, onTopic, onNest, onExit }: {
+function KidsHome({ childName, theme, m, life, vis, current, counts, preview, brainItems, brainStatus, unut, showMemory, onBrain, onMemory, onTopic, onContinue, onNest, onExit }: {
   childName: string; theme: KTheme; m: Mascot; life: Life; vis: { t: KidsTopic; inf: UInfo }[]; current: { t: KidsTopic; inf: UInfo } | null
   counts: Counts; preview: boolean; brainItems: MemoryItem[]; brainStatus: string; unut: UnutState; showMemory: boolean
-  onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
+  onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onContinue: (id: string, k: KCard) => void; onNest: () => void; onExit: () => void
 }) {
   const inf = current?.inf ?? null
   const t = current?.t ?? null
   const happy = happinessOf(counts.total)
-  const tag = !inf ? '' : inf.status === 'complete' ? 'TAMAMLANDI' : inf.status === 'waiting' ? 'ÖĞRETMENİN BAKIYOR' : inf.status === 'again' ? 'BİR TUR DAHA' : inf.done.length === 0 ? (t?.isNew ? 'YENİ KONU' : 'SIRADAKİ KONU') : 'KALDIĞIN YERDEN'
-  const btn = !inf ? '' : inf.status === 'empty' ? 'Hazırlanıyor' : inf.status === 'complete' ? 'Tekrar gez' : inf.status === 'waiting' ? 'Haritaya bak' : inf.status === 'again' ? 'Bir tur daha' : inf.done.length === 0 ? 'Başla' : 'Devam et'
+  const tag = !inf ? '' : inf.status === 'complete' ? 'TAMAMLANDI' : inf.status === 'waiting' ? 'ÖĞRETMENİN BAKIYOR' : inf.done.length === 0 ? (t?.isNew ? 'YENİ KONU' : 'SIRADAKİ KONU') : 'KALDIĞIN YERDEN'
+  // Üniteye giriş yalnızca haritadan; bu kart çocuğu doğrudan SIRADAKİ DURAĞA götürür.
+  // Gidilecek durak yoksa (öğretmen bakıyor / tamam) düğme görünmez.
+  const btn = !inf ? '' : inf.status === 'empty' ? 'Hazırlanıyor' : inf.status !== 'progress' ? '' : inf.done.length === 0 ? 'Başla' : 'Devam et'
   return (
     <div className="kd" style={{ background: theme.page, color: theme.ink }}>
       <KidsStyle />
@@ -808,7 +818,7 @@ function KidsHome({ childName, theme, m, life, vis, current, counts, preview, br
                       <span style={{ fontSize: 13, fontWeight: 800, color: theme.sub }}>{inf.done.length}/{inf.stops.length}</span>
                     </div>
                   )}
-                  <button className="kd-btn kd-f" disabled={inf.status === 'empty'} onClick={() => onTopic(t.id)} style={{ alignSelf: 'flex-start', marginTop: 4, padding: '11px 20px', borderRadius: 16, background: theme.accent, color: '#FFFFFF', fontSize: 18, boxShadow: `0 10px 18px -8px ${theme.accent}` }}>{btn} →</button>
+                  {btn && <button className="kd-btn kd-f" disabled={inf.status === 'empty' || !inf.next} onClick={() => { if (inf.next) onContinue(t.id, inf.next) }} style={{ alignSelf: 'flex-start', marginTop: 4, padding: '11px 20px', borderRadius: 16, background: theme.accent, color: '#FFFFFF', fontSize: 18, boxShadow: `0 10px 18px -8px ${theme.accent}` }}>{btn} →</button>}
                 </div>
               </div>
             ) : (
@@ -865,16 +875,15 @@ function KidsHome({ childName, theme, m, life, vis, current, counts, preview, br
 // ═══════════════════════════════════════════════════════════════════════════
 // Ünite: oyun haritası
 // ═══════════════════════════════════════════════════════════════════════════
-function UnitMap({ inf, theme, m, life, sel, wide, replayed, onSelect }: {
-  inf: UInfo; theme: KTheme; m: Mascot; life: Life; sel: KCard | null; wide: boolean; replayed: boolean; onSelect: (k: KCard) => void
+function UnitMap({ inf, theme, m, life, sel, wide, onSelect }: {
+  inf: UInfo; theme: KTheme; m: Mascot; life: Life; sel: KCard | null; wide: boolean; onSelect: (k: KCard) => void
 }) {
   const allDone = inf.status !== 'progress' && inf.status !== 'empty'
-  const againOn = inf.status === 'again' && !replayed   // öğretmen "devam" dedi, tur henüz oynanmadı
   const orca = m.base === 'orca'
-  // Yalnızca bitenler + sıradaki durak; yol çocuk ilerledikçe uzar
-  const shown = inf.stops.filter(k => inf.done.includes(k) || k === inf.focus)
-  const g = geo(Math.max(shown.length, 1), 122, allDone ? 175 : 120)
-  const at = inf.focus && (inf.status === 'progress' || againOn) ? g.pts[shown.indexOf(inf.focus)] : allDone ? g.top : g.pts[0]
+  // Bütün duraklar hep görünür ve açık (30 Kasım); sıradaki durak öne çıkar
+  const shown = inf.stops
+  const g = geo(Math.max(shown.length, 1), 122, 175)   // alttaki süslerle son durak çakışmasın
+  const at = inf.focus && inf.status === 'progress' ? g.pts[shown.indexOf(inf.focus)] : allDone ? g.top : g.pts[0]
   const ms = wide ? 84 : 66
   const nearRight = at.x > g.vw / 2
   const mx = nearRight ? at.x - 82 : at.x + 82
@@ -922,17 +931,17 @@ function UnitMap({ inf, theme, m, life, sel, wide, replayed, onSelect }: {
         const s = STOP[k]
         const p = g.pts[i]
         const done = inf.done.includes(k)
-        const isFocus = k === inf.focus && (inf.status === 'progress' || againOn)
+        const isFocus = k === inf.focus && inf.status === 'progress'
         const size = isFocus ? (wide ? 96 : 86) : (wide ? 80 : 72)
         const picked = sel === k
-        const tip = isFocus && againOn ? 'Bir tur daha!' : isFocus && !done ? 'Sıradaki durak, hadi!' : 'Bitti! Tekrar oynayabilirsin'
+        const tip = isFocus ? 'Sıradaki durak, hadi!' : done ? 'Bitti! Tekrar oynayabilirsin' : 'Buraya da girebilirsin'
         return (
           <div key={k} className="kd-ndw" style={{ left: pct(p.x, g.vw), top: pct(p.y, g.vh), width: size }}>
-            <button className={'kd-nd' + (isFocus ? ' kd-ring' : '')} onClick={e => { e.stopPropagation(); onSelect(k) }} aria-label={`${inf.stops.indexOf(k) + 1}. durak: ${s.label}${done ? ', bitti' : ', sıradaki'}`}
+            <button className={'kd-nd' + (isFocus ? ' kd-ring' : '')} onClick={e => { e.stopPropagation(); onSelect(k) }} aria-label={`${inf.stops.indexOf(k) + 1}. durak: ${s.label}${done ? ', bitti' : isFocus ? ', sıradaki' : ''}`}
               style={{ width: size, height: size, borderRadius: '50%', border: `5px solid ${s.ring}`, outline: picked && wide ? `4px solid ${s.deep}55` : 'none', outlineOffset: 3, background: done ? s.tint : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: '0 12px 22px -10px rgba(60,30,90,.45)' }}>
               <img src={IMG(s.img)} alt="" style={{ width: Math.round(size * 0.6), height: Math.round(size * 0.6) }} />
             </button>
-            {done && !(isFocus && againOn) && <CheckBadge color={theme.ring} />}
+            {done && <CheckBadge color={theme.ring} />}
             <span className="kd-f" style={{ position: 'absolute', top: 'calc(100% + 5px)', left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '3px 11px', borderRadius: 999, background: isFocus ? s.deep : 'rgba(255,255,255,.92)', color: isFocus ? '#FFFFFF' : s.deep, fontSize: 14 }}>{s.label}</span>
             <span className="kd-tip">{tip}</span>
           </div>
@@ -953,13 +962,12 @@ function UnitMap({ inf, theme, m, life, sel, wide, replayed, onSelect }: {
   )
 }
 
-function StopPanel({ k, inf, replayed, loading, onStart, onClose, sheet }: { k: KCard; inf: UInfo; replayed: boolean; loading: boolean; onStart: (k: KCard) => void; onClose?: () => void; sheet?: boolean }) {
+function StopPanel({ k, inf, loading, onStart, onClose, sheet }: { k: KCard; inf: UInfo; loading: boolean; onStart: (k: KCard) => void; onClose?: () => void; sheet?: boolean }) {
   const s = STOP[k]
   const done = inf.done.includes(k)
-  const again = inf.status === 'again' && k === inf.focus && !replayed
-  const state = again ? 'BİR TUR DAHA' : done ? 'BİTTİ' : 'SIRADAKİ'
-  const btn = loading ? 'Hazırlanıyor…' : again ? 'Bir tur daha' : done ? 'Tekrar oyna' : 'Başla'
-  const desc = again ? 'Öğretmenin bu konuda bir tur daha Drill istiyor. Hadi, sen yaparsın!' : s.desc
+  const state = done ? 'BİTTİ' : k === inf.focus ? 'SIRADAKİ' : 'AÇIK'
+  const btn = loading ? 'Hazırlanıyor…' : done ? 'Tekrar oyna' : 'Başla'
+  const desc = s.desc
   return (
     <div className={sheet ? 'kd-sheet' : undefined} style={sheet
       ? { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 91, borderRadius: '32px 32px 0 0', background: '#FFFFFF', overflow: 'hidden', boxShadow: '0 -20px 40px -20px rgba(40,20,60,.5)' }
@@ -985,15 +993,14 @@ function StopPanel({ k, inf, replayed, loading, onStart, onClose, sheet }: { k: 
   )
 }
 
-function UnitPage({ topic, inf, theme, m, life, wide, sel, replayed, onSelect, onStart, onBack }: {
-  topic: KidsTopic; inf: UInfo; theme: KTheme; m: Mascot; life: Life; wide: boolean; sel: KCard | null; replayed: boolean
+function UnitPage({ topic, inf, theme, m, life, wide, sel, onSelect, onStart, onBack }: {
+  topic: KidsTopic; inf: UInfo; theme: KTheme; m: Mascot; life: Life; wide: boolean; sel: KCard | null
   onSelect: (k: KCard | null) => void; onStart: (k: KCard) => void; onBack: () => void
 }) {
   const panelK = sel ?? inf.focus ?? inf.done[inf.done.length - 1] ?? null
-  const banner = inf.status === 'waiting' || (inf.status === 'again' && replayed)
-    ? { img: 'hourglass', text: inf.status === 'again' ? 'Süpersin! Öğretmenin yeniden bakacak.' : 'Harika! Bütün durakları bitirdin. Öğretmenin bakıyor, kupan yolda!' }
-    : inf.status === 'again' ? { img: 'target', text: 'Öğretmenin bir tur daha Drill istiyor. Hadi!' }
-    : inf.status === 'complete' ? { img: 'trophy', text: 'Bu konu tamam! Kupanı kazandın.' }
+  const banner = inf.status === 'waiting'
+    ? { img: 'hourglass', text: 'Harika! Bütün durakları bitirdin. Öğretmenin bakıyor, kupan yolda!' }
+    : inf.status === 'complete' ? { img: 'trophy', text: 'Öğretmenin onayladı! Yeni bir ünite açıldı.' }
     : null
   return (
     <div className="kd" style={{ background: theme.page, color: theme.ink }} onClick={() => { if (!wide && sel) onSelect(null) }}>
@@ -1030,12 +1037,11 @@ function UnitPage({ topic, inf, theme, m, life, wide, sel, replayed, onSelect, o
                 <span className="kd-f" style={{ fontSize: 19, lineHeight: 1.25 }}>{banner.text}</span>
               </div>
             )}
-            <UnitMap inf={inf} theme={theme} m={m} life={life} sel={sel} wide={wide} replayed={replayed} onSelect={k => onSelect(k)} />
+            <UnitMap inf={inf} theme={theme} m={m} life={life} sel={sel} wide={wide} onSelect={k => onSelect(k)} />
           </div>
           {wide && (
             <div className="kd-col">
-              {panelK && <StopPanel k={panelK} inf={inf} replayed={replayed} loading={topic[panelK].state !== 'ok'} onStart={onStart} />}
-              <UnitRewards inf={inf} m={m} theme={theme} />
+              {panelK && <StopPanel k={panelK} inf={inf} loading={topic[panelK].state !== 'ok'} onStart={onStart} />}
             </div>
           )}
         </div>
@@ -1044,34 +1050,9 @@ function UnitPage({ topic, inf, theme, m, life, wide, sel, replayed, onSelect, o
       {!wide && sel && (
         <>
           <div className="kd-fade" onClick={() => onSelect(null)} style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(40,20,60,.38)' }} />
-          <StopPanel k={sel} inf={inf} replayed={replayed} loading={topic[sel].state !== 'ok'} onStart={onStart} onClose={() => onSelect(null)} sheet />
+          <StopPanel k={sel} inf={inf} loading={topic[sel].state !== 'ok'} onStart={onStart} onClose={() => onSelect(null)} sheet />
         </>
       )}
-    </div>
-  )
-}
-
-function UnitRewards({ inf, m, theme }: { inf: UInfo; m: Mascot; theme: KTheme }) {
-  return (
-    <div style={{ padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -20px ${theme.shadow}`, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <img src={IMG('gift')} alt="" style={{ width: 34, height: 34 }} />
-        <h2 className="kd-f" style={{ fontSize: 22, flex: 1 }}>Bu konuda kazandıkların</h2>
-        <span style={{ padding: '3px 10px', borderRadius: 999, background: theme.accentSoft, color: theme.accent, fontSize: 13, fontWeight: 800 }}>{inf.done.length}/{inf.stops.length}</span>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(inf.stops.length, 1)}, minmax(0, 1fr))`, gap: 8 }}>
-        {inf.stops.map(k => {
-          const got = inf.done.includes(k)
-          const r = m.rewards[k]
-          return (
-            <div key={k} className="kd-lift" title={got ? r.name : '?'} style={{ aspectRatio: '1', borderRadius: 18, background: theme.page, border: `2px solid ${theme.accentSoft}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {got
-                ? <img src={IMG(r.img)} alt={r.name} style={{ width: '64%' }} />
-                : <span aria-label="Henüz kazanılmadı" className="kd-f" style={{ fontSize: 26, color: '#B9AEC6' }}>?</span>}
-            </div>
-          )
-        })}
-      </div>
     </div>
   )
 }
@@ -1124,11 +1105,11 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
 
         <div style={{ padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -20px ${theme.shadow}`, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2 className="kd-f" style={{ fontSize: 22 }}>Topladıkların</h2>
-          {counts.total === 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Durakları bitir, {m.to.toLocaleLowerCase('tr')} hediyeler topla!</p>}
+          {counts.total === 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Ünitenin bütün duraklarını bitir, {m.to.toLocaleLowerCase('tr')} hediye kazan!</p>}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 10 }}>
-            {ORDER.map(k => {
-              const r = m.rewards[k]
-              const n = counts.per[k]
+            {m.rewards.map((r, ri) => {
+              const k = r.img
+              const n = counts.per[ri] ?? 0
               return (
                 <button key={k} className="kd-lift kd-tap" disabled={n === 0} aria-label={`${r.name}: ${n}`}
                   onClick={() => { setWiggle(k); life.tap(); window.setTimeout(() => setWiggle(w => (w === k ? null : w)), 900) }}
@@ -1149,10 +1130,10 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
 // ═══════════════════════════════════════════════════════════════════════════
 // Sürpriz kutusu ve ünite kutlaması (tam renkli ekranlar)
 // ═══════════════════════════════════════════════════════════════════════════
-function SurpriseScreen({ theme, m, step, onDone }: { theme: KTheme; m: Mascot; step: KCard; onDone: () => void }) {
+function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; gift: number; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   const [burst, setBurst] = useState(() => Date.now())
-  const r = m.rewards[step]
+  const r = m.rewards[gift] ?? m.rewards[0]
   return (
     <div className="kd kd-overlay kd-fade" role="dialog" aria-modal="true" aria-label="Sürpriz kutusu" style={{ background: theme.surprise, color: theme.ink }}>
       <KidsStyle />
@@ -1165,7 +1146,7 @@ function SurpriseScreen({ theme, m, step, onDone }: { theme: KTheme; m: Mascot; 
             <img src={IMG('gift')} alt="" style={{ width: 190, height: 190, filter: 'drop-shadow(0 20px 24px rgba(60,20,80,.35))' }} />
           </button>
           <h2 className="kd-f" style={{ position: 'relative', fontSize: 38, fontWeight: 700 }}>Bir sürprizin var!</h2>
-          <p style={{ position: 'relative', margin: 0, fontSize: 18, fontWeight: 800 }}>{STOP[step].label} bitti. Kutuya dokun ve aç.</p>
+          <p style={{ position: 'relative', margin: 0, fontSize: 18, fontWeight: 800 }}>Bütün durakları bitirdin. Kutuya dokun ve aç.</p>
         </>
       ) : (
         <>
@@ -1426,9 +1407,12 @@ function OkBox({ wrongFirst }: { wrongFirst: boolean }) {
 
 // ── Drill: Drill tablosundaki cevabı belli maddeler, oyun gibi ──────────────
 // Tekrar takvimi (A1/A2'deki aralıklı tekrar) burada yok: her girişte bir tur.
-function KidsDrill({ topic, deps, onBack, onDone }: { topic: KidsTopic; deps: KidsDeps; onBack: () => void; onDone: () => void }) {
-  const items = topic.drill.items
-  const color = CARD_META.drill.bg
+// Çeviri kartı da bu ekranı kullanır (card = 'translate'; maddeler cue_response)
+function KidsDrill({ topic, deps, onBack, onDone, card = 'drill' }: { topic: KidsTopic; deps: KidsDeps; onBack: () => void; onDone: () => void; card?: 'drill' | 'translate' }) {
+  const items = topic[card].items
+  const color = CARD_META[card].bg
+  // Drill'in renkleri aynen; Çeviri kendi turuncu tonunda
+  const tone = card === 'drill' ? { line: '#FBCFE8', ink: '#9D174D', soft: '#FDF2F8' } : { line: '#FED7AA', ink: '#9A3412', soft: '#FFF7ED' }
   const fresh = () => ({ i: 0, typed: '', status: 'idle' as 'idle' | 'ok' | 'wrong', tried: false, wrongFirst: false, revealed: false, stars: 0, firstOk: 0, done: false, shake: 0 })
   const [st, setSt] = useState(fresh)
   const [burst, setBurst] = useState(0)
@@ -1441,7 +1425,7 @@ function KidsDrill({ topic, deps, onBack, onDone }: { topic: KidsTopic; deps: Ki
     if (!q || ok || !st.typed.trim()) return
     const r = deps.answerHint(q.expected, st.typed)
     if (!st.tried) {
-      activityStat('drill', s => {
+      activityStat(card, s => {
         const ids: string[] = Array.isArray(s.topics) ? s.topics : (s.topics = [])
         if (q.topicId && !ids.includes(q.topicId) && ids.length < 200) ids.push(q.topicId)
         bump(s, r.allOk ? 'ok' : 'hard')
@@ -1462,22 +1446,22 @@ function KidsDrill({ topic, deps, onBack, onDone }: { topic: KidsTopic; deps: Ki
   }
   const canCheck = ok || !!st.typed.trim()
   return (
-    <Frame topic={topic} card="drill" onBack={onBack} right={<StarCounter n={st.stars} />}
+    <Frame topic={topic} card={card} onBack={onBack} right={<StarCounter n={st.stars} />}
       sub={!st.done ? <Dots total={items.length} current={st.i} done={ok} color={color} /> : undefined}>
       {st.done ? (
         <DoneBox title="Süpersin!" line={`İlk denemede ${st.firstOk} / ${items.length} doğru`} color={color} onAgain={() => setSt(fresh())} onBack={onBack} backLabel="Haritaya dön" />
       ) : q && (
         <>
-          <div style={{ padding: 20, borderRadius: 26, background: '#FFFFFF', border: '3px solid #FBCFE8' }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: '#9D174D', letterSpacing: '.03em' }}>{q.instruction}</div>
-            {q.model && <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 14, background: '#FDF2F8', fontSize: 17, fontWeight: 700, color: '#5B5670' }}>Örnek: <b style={{ color: '#1E1B2E' }}>{deps.renderInline(q.model)}</b></div>}
+          <div style={{ padding: 20, borderRadius: 26, background: '#FFFFFF', border: `3px solid ${tone.line}` }}>
+            <div style={{ fontSize: 15, fontWeight: 800, color: tone.ink, letterSpacing: '.03em' }}>{q.instruction}</div>
+            {q.model && <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 14, background: tone.soft, fontSize: 17, fontWeight: 700, color: '#5B5670' }}>Örnek: <b style={{ color: '#1E1B2E' }}>{deps.renderInline(q.model)}</b></div>}
             <div className="kd-h" style={{ marginTop: 8, fontSize: 30, lineHeight: 1.15 }}>{q.cue}</div>
           </div>
           <label htmlFor="kd-drill" style={{ fontSize: 16, fontWeight: 800, color: '#3B3650', marginBottom: -8 }}>Cevabın</label>
           <input id="kd-drill" ref={inputRef} key={`${st.i}-${st.shake}`} className={'kd-input' + (st.status === 'wrong' ? ' kd-shake' : '')} value={st.typed} readOnly={ok} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="Buraya yaz…"
             onChange={e => { const v = e.target.value; setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
-            style={{ border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : '3px solid #FBCFE8', background: ok ? '#F0FDF4' : '#FFFFFF' }} />
+            style={{ border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : `3px solid ${tone.line}`, background: ok ? '#F0FDF4' : '#FFFFFF' }} />
           {ok && <OkBox wrongFirst={st.wrongFirst} />}
           {hint && (
             <div style={{ padding: '14px 16px', borderRadius: 20, background: '#FFF7ED', border: '2px solid #FDBA74' }}>
@@ -1615,8 +1599,9 @@ function KidsShadowing({ topic, onBack, onDone }: { topic: KidsTopic; onBack: ()
 // Panelin tamamı: ana ekran → konu haritası → kart; yuva. Telefonun geri tuşu
 // bir üst ekrana döner; geri dönünce ekran kaldığı kaydırma yerinden açılır.
 // ═══════════════════════════════════════════════════════════════════════════
-type Nav = { topic: string | null; card: KCard | null; nest: boolean }
-const depthOf = (n: Nav) => (n.card ? 2 : n.topic || n.nest ? 1 : 0)
+// direct: kart ana ekrandan (Devam et) açıldı → geri dönünce ana ekrana
+type Nav = { topic: string | null; card: KCard | null; nest: boolean; direct?: boolean }
+const depthOf = (n: Nav) => (n.card ? (n.direct ? 1 : 2) : n.topic || n.nest ? 1 : 0)
 const HOME: Nav = { topic: null, card: null, nest: false }
 
 export function KidsArea({ childName, childArea, account, topics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll }: {
@@ -1668,13 +1653,12 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
     return true
   }, [persist, uid])
 
-  const [surprise, setSurprise] = useState<{ topic: string; step: KCard } | null>(null)
-  const [replayed, setReplayed] = useState<Set<string>>(() => new Set())
+  const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(null)
   const [sel, setSel] = useState<KCard | null>(null)
 
   const vis = useMemo(() => visibleTopics(topics, done), [topics, done])
-  const counts = useMemo(() => countRewards(topics, done), [topics, done])
-  const current = vis.find(v => v.inf.status === 'progress' || v.inf.status === 'empty' || v.inf.status === 'again') ?? vis[vis.length - 1] ?? null
+  const counts = useMemo(() => countRewards(topics, done, m), [topics, done, m])
+  const current = vis.find(v => v.inf.status !== 'complete') ?? vis[vis.length - 1] ?? null
 
   const topic = nav.topic ? topics.find(t => t.id === nav.topic) ?? null : null
   const tInf = topic ? unitInfo(topic, done) : null
@@ -1710,7 +1694,7 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
     try { window.history.pushState({ ncKids: depthOf(next) }, ''); pushed.current++ } catch { /* yoksa yalnızca ekran değişir */ }
     setNav(next)
   }
-  const up = (n: Nav): Nav => (n.card ? { topic: n.topic, card: null, nest: false } : HOME)
+  const up = (n: Nav): Nav => (n.card && !n.direct ? { topic: n.topic, card: null, nest: false } : HOME)
   function back() {
     if (pushed.current > 0) { try { window.history.back(); return } catch { /* aşağıda */ } }
     setNav(up(navRef.current))
@@ -1731,11 +1715,12 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
     ? (nav.card ? { card: ACT_CARD[nav.card], level: 'Çocuk', unit: topic.id, depth: 3 } : { card: 'unit', level: 'Çocuk', unit: topic.id, depth: 2 })
     : nav.nest ? { card: 'nest', level: 'Çocuk', depth: 2 } : null)
 
-  // Bir kart ilk kez bitince: kaydet, haritaya dönünce sürpriz kutusu
+  // Bir kart bitince: kaydet; ünitenin bütün durakları ilk kez bitmişse
+  // TEK hediye (kids_progress "hediye" satırı) → geri dönünce sürpriz kutusu
   function cardDone(t: KidsTopic, k: KCard) {
+    markDone(t.id, k)
     const inf = unitInfo(t, doneRef.current)
-    if (markDone(t.id, k)) { setSurprise({ topic: t.id, step: k }); return }
-    if (inf.status === 'again' && k === inf.focus) setReplayed(p => new Set(p).add(t.id))
+    if (inf.stops.length > 0 && !inf.next && markDone(t.id, 'hediye')) setSurprise({ topic: t.id, gift: giftIndex(t, m) })
   }
 
   const pokeRoot = (el: ReactNode) => <div onPointerDown={life.poke}>{el}</div>
@@ -1747,12 +1732,13 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
     if (k === 'listen') return <KidsListen topic={topic} onBack={back} onDone={onDone} />
     if (k === 'dictation') return <KidsDictation topic={topic} deps={deps} onBack={back} onDone={onDone} />
     if (k === 'drill') return <KidsDrill topic={topic} deps={deps} onBack={back} onDone={onDone} />
+    if (k === 'translate') return <KidsDrill key="translate" topic={topic} deps={deps} onBack={back} onDone={onDone} card="translate" />
     return <KidsShadowing topic={topic} onBack={back} onDone={onDone} />
   }
 
   const overlays = (
     <>
-      {showSurprise && surprise && <SurpriseScreen key={`${surprise.topic}-${surprise.step}`} theme={theme} m={m} step={surprise.step} onDone={() => { setSurprise(null); life.tap() }} />}
+      {showSurprise && surprise && <SurpriseScreen key={surprise.topic} theme={theme} m={m} gift={surprise.gift} onDone={() => { setSurprise(null); life.tap() }} />}
       {finaleTopic && (
         <FinaleScreen key={finaleTopic.id} theme={theme} m={m} topic={finaleTopic} grewTo={grewTo}
           onNest={() => { markDone(finaleTopic.id, 'kutlama'); open({ topic: null, card: null, nest: true }) }}
@@ -1767,7 +1753,7 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
   if (topic && tInf) {
     return pokeRoot(
       <>
-        <UnitPage topic={topic} inf={tInf} theme={theme} m={m} life={life} wide={wide} sel={sel} replayed={replayed.has(topic.id)}
+        <UnitPage topic={topic} inf={tInf} theme={theme} m={m} life={life} wide={wide} sel={sel}
           onSelect={k => { life.poke(); setSel(k) }}
           onStart={k => { setSel(null); open({ topic: topic.id, card: k, nest: false }) }}
           onBack={back} />
@@ -1781,6 +1767,7 @@ export function KidsArea({ childName, childArea, account, topics, deps, brainIte
         brainItems={brainItems} brainStatus={brainStatus} unut={unut} showMemory={showMemory}
         onBrain={onBrain} onMemory={onMemory} onExit={onExit}
         onTopic={id => open({ topic: id, card: null, nest: false })}
+        onContinue={(id, k) => open({ topic: id, card: k, nest: false, direct: true })}
         onNest={() => open({ topic: null, card: null, nest: true })} />
       {overlays}
     </>

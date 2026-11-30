@@ -57,6 +57,7 @@ export const ACTIVITY_CARDS: Record<string, { label: string; icon: string; color
   dictation: { label: 'Dictation', icon: '✍️', color: '#F59E0B', bg: '#FEF3C7' },
   shadowing: { label: 'Shadowing', icon: '🎙️', color: '#10B981', bg: '#D1FAE5' },
   drill: { label: 'Drill', icon: '🎯', color: '#8B5CF6', bg: '#F5F3FF' },
+  translate: { label: 'Çeviri', icon: '💬', color: '#C2410C', bg: '#FFEDD5' },
   scene: { label: 'Scene', icon: '🏰', color: '#B45309', bg: '#FEF3C7' },
   dictationAll: { label: 'Dictation All', icon: '📝', color: '#D97706', bg: '#FFF7ED' },
   shadowingAll: { label: 'Shadowing All', icon: '🗣️', color: '#059669', bg: '#ECFDF5' },

@@ -1,8 +1,9 @@
 // ─── Çocuk paneli: durak ve ödül kayıtları (veritabanı: kids_progress) ────────
-// Her satır: çocuk + ünite + adım. Adımlar: grammar, listen, dictation,
-// shadowing, drill (durak bitti) ve "kutlama" (ünite kutlaması görüldü).
-// Ödüller bu satırlardan hesaplanır, ayrıca saklanmaz: her durağın ilk
-// bitişi bir ödüldür. Aynı durak tekrar oynanınca yeni satır yazılmaz.
+// Her satır: çocuk + ünite + adım. Adımlar: listen (Sahne), grammar,
+// shadowing, dictation, drill, translate (Çeviri) – durak bitti; "hediye"
+// (ünitenin bütün durakları ilk kez bitti, tek hediye verildi) ve "kutlama"
+// (ünite kutlaması görüldü). Hediyeler "hediye" satırlarından hesaplanır.
+// Aynı durak tekrar oynanınca yeni satır yazılmaz.
 // Çocuk yalnızca kendi satırını yazar/okur; öğretmen hepsini görür (veritabanı
 // kuralı). İnternet yoksa kayıt cihazda bekler, sonraki açılışta gönderilir.
 // Öğretmen paneli önizlerken (persist kapalı) hiçbir şey yazılmaz.

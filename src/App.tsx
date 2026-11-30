@@ -3427,7 +3427,7 @@ interface UnitRow {
   kitap_kodu: string
   simge: string
   renk: string
-  onay: string                 // çocuk konusu: öğretmen onayı – "tamam" ya da "devam" (boş = henüz bakılmadı)
+  onay: string                 // çocuk konusu: öğretmen onayı – onay kutusu (TRUE/evet/1/doğru) ya da eski "tamam"; başka her şey = bekliyor
 }
 
 interface UnitsSheetData {
@@ -5409,7 +5409,7 @@ export default function App() {
     const today = new Date(); today.setHours(0, 0, 0, 0)
     const DAY = 86400000
     const STAGE_TEXT: Record<'substitution' | 'transformation' | 'expansion' | 'cue_response', string> = {
-      substitution: 'Örnekteki gibi yaz', transformation: 'Cümleyi değiştirerek yaz', expansion: 'Cümleyi büyüterek yaz', cue_response: 'Cevabını yaz',
+      substitution: 'Örnekteki gibi yaz', transformation: 'Cümleyi değiştirerek yaz', expansion: 'Cümleyi büyüterek yaz', cue_response: 'Bunu İngilizce yaz',
     }
     const state = (locked: boolean, has: boolean, loading = false): KState => (locked ? 'locked' : loading ? 'loading' : has ? 'ok' : 'empty')
     return rows.map((r, i) => {
@@ -5421,14 +5421,17 @@ export default function App() {
       const clips = splitClipList(r.shadowing_clips)
       const clipTexts = splitClipTexts(r.shadowing_texts)
       const clean = (a: DictationSegment[] | undefined) => (a ?? []).filter(x => x.text.trim() && x.end > x.start)
+      // cue_response maddeleri ayrı Çeviri kartına gider (30 Kasım), Drill'den çıkar
       const drillItems: KDrillItem[] = []
+      const translateItems: KDrillItem[] = []
       for (const t of drillSheetData?.[id] ?? []) {
         for (const stage of ['substitution', 'transformation', 'expansion', 'cue_response'] as const) {
           let model: string | undefined
           for (const it of t.stages[stage]) {
             if (it.isMarker) { model = it.modelOverride; continue }
             if (!it.expected) continue
-            drillItems.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected })
+            const into = stage === 'cue_response' ? translateItems : drillItems
+            into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected })
           }
         }
       }
@@ -5446,7 +5449,7 @@ export default function App() {
         date,
         locked: r.unit_locked === 'true',
         bookCode: r.kitap_kodu.toUpperCase(),
-        approval: normTr(r.onay) === 'tamam' ? 'tamam' : normTr(r.onay) === 'devam' ? 'devam' : '',
+        approval: cellWordIs(r.onay, YES_WORDS) || normTr(r.onay) === 'tamam' ? 'tamam' : '',
         grammar: { state: state(r.grammar_locked, slots.length > 0), slots },
         listen: { state: state(r.audio_locked, !!r.audio_video_url), url: r.audio_video_url, segments: clean(mediaSrtByUnit[id]) },
         dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor) },
@@ -5454,6 +5457,7 @@ export default function App() {
           ? { state: state(r.shadowing_locked, true), url: '', segments: clips.map((_, k) => ({ start: 0, end: 0, text: clipTexts[k] ?? '' })), clips, speech: r.shadowing_speech }
           : { state: state(r.shadowing_locked, clean(shSegs).length > 0, shWanted && shSegs === undefined), url: r.shadowing_audio_url, segments: clean(shSegs), clips: [], speech: r.shadowing_speech },
         drill: { state: state(r.drill_locked, drillItems.length > 0), items: drillItems },
+        translate: { state: state(r.drill_locked, translateItems.length > 0), items: translateItems },   // kilidi Drill'inkiyle aynı
       }
     })
   }
