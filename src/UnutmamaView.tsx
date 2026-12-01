@@ -209,6 +209,24 @@ const BTN_META: { r: UnutResult; label: string; color: string }[] = [
   { r: 'bad', label: 'Çıkaramadım', color: BAD },
 ]
 
+// Öğretmen çocuk panelini önizlerken Memory'nin nasıl göründüğünü görsün diye
+// üç ÖRNEK kart (P39). İlerleme yalnızca bellekte; hiçbir yere yazılmaz.
+const SAMPLE_CARDS: UnutCard[] = [
+  { id: 'ornek-1', soru: 'Benim bir kedim var.', cevap: 'I have a cat.', alt: '', neuron: 'have', type: 'structure', source: 'Örnek', added: '2026-12-01' },
+  { id: 'ornek-2', soru: 'Senin köpeğin var mı?', cevap: 'Do you have a dog?', alt: 'Have you got a dog?', neuron: 'Do you have…?', type: 'structure', source: 'Örnek', added: '2026-12-01' },
+  { id: 'ornek-3', soru: 'arı', cevap: 'bee', alt: '', neuron: 'bee', type: 'word', source: 'Örnek', added: '2026-12-01' },
+]
+export function useSampleUnutmama(): UnutState {
+  const [progress, setProgress] = useState<UnutProgressMap>({})
+  const grade = useCallback((id: string, result: UnutResult) => {
+    setProgress(p => ({ ...p, [id]: nextProgress(p[id], result, Date.now()) }))
+  }, [])
+  const nowMs = Date.now()
+  const dueCount = SAMPLE_CARDS.filter(c => isDue(progress[c.id], nowMs)).length
+  const memoryItems = useMemo(() => buildMemoryItems(SAMPLE_CARDS, progress, Date.now()), [progress])
+  return { status: 'ok', cards: SAMPLE_CARDS, progress, dueCount, memoryItems, grade }
+}
+
 export function UnutmamaView({ unut }: { unut: UnutState }) {
   const { status, cards, progress, dueCount, grade } = unut
   const [openAns, setOpenAns] = useState(false)

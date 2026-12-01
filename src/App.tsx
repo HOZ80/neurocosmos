@@ -8,7 +8,7 @@ import { UnitMemorySection } from './memoryShared'
 import type { MemoryItem } from './memoryShared'
 import { fetchBrain, listBrainPeople, addBrainItems } from './brainStore'
 import type { BrainPerson } from './brainStore'
-import { useUnutmama, UnutmamaView, UnutmamaStrip, UNUTMAMA_STUDENT_NAME } from './UnutmamaView'
+import { useUnutmama, useSampleUnutmama, UnutmamaView, UnutmamaStrip, UNUTMAMA_STUDENT_NAME } from './UnutmamaView'
 import {
   loadDrillProgressLocal, saveDrillProgressLocal, loadDrillTopicsLocal, saveDrillTopicsLocal,
   migrateLegacyDrill, syncDrillUnit, flushDrillPending, adoptNumericDrillProgress, mergeNewerDrill,
@@ -31,6 +31,7 @@ import { DictNamesBar, DictChips, DictNotes, DictHintLine } from './DictationRev
 import { readSpeechColumn, readSpeechSwitch, speechSupported, useDrillSpeech, DrillSpeechNotice, MicButton, useShadowSpeech, ShadowSpeechBox } from './speechInput'
 import type { SpeechStageKey } from './speechInput'
 import { KidsArea, normTr, parseKidsDate, kidsColor } from './KidsTopics'
+import type { KidsScenario } from './KidsTopics'
 import type { KidsTopic, KidsDeps, KDrillItem, KState } from './KidsTopics'
 
 // Hafıza beyni (three.js içerir) — sadece Memory sayfası açılınca yüklenir.
@@ -784,6 +785,14 @@ const iconBtn: React.CSSProperties = {
 
 // ─── Views ────────────────────────────────────────────────────────────────────
 
+// Çocuk paneli önizlemesinin durumu (yalnızca öğretmen; bu sekme boyunca hatırlanır)
+const KIDS_SCENARIOS: [KidsScenario, string][] = [['start', 'Yeni başlamış'], ['waiting', 'Hepsi bitti · öğretmen bakıyor'], ['approved', 'Öğretmen onayladı'], ['long', 'Örnek: 8 ünite']]
+function readKidsScenario(): KidsScenario {
+  try { const v = sessionStorage.getItem('nc_kids_scenario'); if (KIDS_SCENARIOS.some(([k]) => k === v)) return v as KidsScenario } catch { /* yok */ }
+  return 'start'
+}
+function writeKidsScenario(v: KidsScenario) { try { sessionStorage.setItem('nc_kids_scenario', v) } catch { /* yok */ } }
+
 function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeacher, onLogout, onAdmin, live, onLive }: {
   onPickProfile: (p: 'A1' | 'A2' | 'child_omur' | 'child_oztug' | 'library') => void
   onPickOwner: () => void
@@ -811,6 +820,7 @@ function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeach
   }
   // Bu hesaba açık olmayan kartlar: görünür ama soluk ve kilitli.
   const lockedCard: React.CSSProperties = { ...cardBase, opacity: 0.4, cursor: 'not-allowed' }
+  const [kidsScenario, setKidsScenario] = useState<KidsScenario>(readKidsScenario)
   const screen = (
     <div style={{
       minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -896,6 +906,22 @@ function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeach
           </div>
           <span style={{ color: dark.textMuted, fontSize: '18px' }}>→</span>
         </button>
+
+        {/* Yalnızca öğretmende: çocuk paneli önizlemesinde hangi durum görünsün (P39, 1 Aralık) */}
+        {isTeacher && (
+          <div style={{ border: `1px dashed ${dark.line}`, borderRadius: '16px', padding: '14px 14px 12px' }}>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: dark.textMuted, marginBottom: '10px' }}>Çocuk paneli önizlemesi – hangi durum görünsün?</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {KIDS_SCENARIOS.map(([v, label]) => (
+                <button key={v} type="button" onClick={() => { setKidsScenario(v); writeKidsScenario(v) }} aria-pressed={kidsScenario === v}
+                  style={{ minHeight: '38px', padding: '6px 12px', borderRadius: '12px', cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+                    border: `1px solid ${kidsScenario === v ? dark.spark : dark.line}`, background: kidsScenario === v ? `${dark.spark}22` : 'transparent', color: dark.text }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Kitaplık: yalnızca bu alanı açık olan hesaplarda görünür. */}
         {canUse('library') && (
@@ -4803,7 +4829,11 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
   const [showBrain, setShowBrain] = useState(false)
   // Memory (Unutmama): yalnızca çocuğa atanmış kart varsa görünür.
   // Öğretmen paneli önizlerken kapalı (öğretmenin kendi kartları burada görünmesin).
-  const unut = useUnutmama(accountId, memoryEnabled)
+  // Öğretmen önizlerken: kendi kartları yerine üç ÖRNEK kart (hiçbir yere yazılmaz)
+  const realUnut = useUnutmama(accountId, memoryEnabled)
+  const sampleUnut = useSampleUnutmama()
+  const unut = memoryEnabled ? realUnut : sampleUnut
+  const [scenario] = useState<KidsScenario>(() => (memoryEnabled ? 'start' : readKidsScenario()))
   const [showMemory, setShowMemory] = useState(false)
   const panelScroll = useRef(0)
   useActivityPlace(showBrain ? { card: 'brain', level: 'Çocuk', depth: 2 } : showMemory ? { card: 'memory', level: 'Çocuk', depth: 2 } : null)
@@ -4838,8 +4868,10 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
       brainItems={brain.data.items}
       brainStatus={brain.data.status}
       unut={unut}
-      showMemory={memoryEnabled && unut.status === 'ok' && unut.cards.length > 0}
+      showMemory={unut.status === 'ok' && unut.cards.length > 0}
       persist={memoryEnabled}
+      scenario={scenario}
+      key={scenario}
       onBrain={() => { panelScroll.current = window.scrollY; brain.reload(); setShowBrain(true); window.scrollTo(0, 0) }}
       onMemory={() => { panelScroll.current = window.scrollY; setShowMemory(true); window.scrollTo(0, 0) }}
       onExit={onExit}
@@ -5431,7 +5463,7 @@ export default function App() {
             if (it.isMarker) { model = it.modelOverride; continue }
             if (!it.expected) continue
             const into = stage === 'cue_response' ? translateItems : drillItems
-            into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected })
+            into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected, speech: !!t.speech?.includes(stage) })
           }
         }
       }

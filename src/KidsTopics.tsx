@@ -36,8 +36,9 @@ import type { Account } from './auth'
 import type { UnutState } from './UnutmamaView'
 import type { MemoryItem } from './memoryShared'
 import InstallButton from './InstallButton'
+import { createContext, useContext } from 'react'
 import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } from './activityStore'
-import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText } from './speechInput'
+import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
 import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './dictationCheck'
 import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsStore'
 
@@ -45,7 +46,7 @@ import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsSt
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
 export interface KSeg { start: number; end: number; text: string }
 export interface KGrammarSlot { slot: number; label: string; blocks: { type: string; content: string }[] }
-export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string }
+export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean }   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
 export interface KColor { main: string; dark: string; soft: string; line: string; ink: string; bg: string }
 
 export interface KidsTopic {
@@ -108,7 +109,9 @@ export function kidsColor(name: string | undefined, index: number): KColor {
   return PALETTE[n] ?? PALETTE[PALETTE_ORDER[index % PALETTE_ORDER.length]]
 }
 
-const IMG = (n: string) => `/kids/${n}.webp`
+// Ad uzantısızsa .webp; uzantılıysa (ör. cat-line.svg) olduğu gibi
+const IMG = (n: string) => (n.includes('.') ? `/kids/${n}` : `/kids/${n}.webp`)
+const MAP_IMG = '/kids/map-forest.webp'
 
 // ── Çocuğa göre tema ─────────────────────────────────────────────────────────
 type ChildArea = 'child_omur' | 'child_oztug'
@@ -180,7 +183,8 @@ interface Mascot {
 }
 const MASCOTS: Record<ChildArea, Mascot> = {
   child_omur: {
-    base: 'cat', happy: 'cat-heart', play: 'cat-grin', heartImg: 'heart-pink', toy: 'yarn', sound: 'Miyav!', label: 'Kedi',
+    // Figma Make'teki çizgi kedi (yer tutucu; kendi maskot görsellerimiz gelince değişecek)
+    base: 'cat-line.svg', happy: 'cat-line.svg', play: 'cat-line.svg', heartImg: 'heart-pink', toy: 'yarn', sound: 'Miyav!', label: 'Kedi',
     my: 'Kedin', to: 'Kedine', of: 'Kedinin', give: 'Kediye ver',
     stages: ['Yeni doğmuş yavru kedi', 'Yavru kedi', 'Genç kedi'],
     rewards: [{ img: 'fish', name: 'Balık' }, { img: 'milk', name: 'Süt' }, { img: 'yarn', name: 'Yün yumağı' }, { img: 'bell', name: 'Zil' }, { img: 'ribbon', name: 'Kurdele' }],
@@ -255,6 +259,51 @@ function withPreviewSamples(t: KidsTopic): KidsTopic {
   }
   out.previewTags = tags
   return out
+}
+
+// ── Öğretmen önizlemesinde DURUM SEÇİCİ (giriş ekranındaki kutu) ───────────
+// Hatice her senaryoyu görmeli. Yalnızca persist=false iken etkili; hiçbir şey
+// kaydedilmez. "long" = 8 ünitelik örnek harita (5 bitmiş, 6. yarıda, 7–8 sonra).
+export type KidsScenario = 'start' | 'waiting' | 'approved' | 'long'
+const SAMPLE_UNITS: [string, string][] = [['My Dog', '🐶'], ['Hello!', '👋'], ['My Family', '👪'], ['At School', '🏫'], ['My Day', '☀️'], ['My Toys', '🧸'], ['Colours', '🎨']]
+function sampleUnit(n: number, index: number): KidsTopic {
+  const [title, icon] = SAMPLE_UNITS[n % SAMPLE_UNITS.length]
+  const empty = { state: 'empty' as KState }
+  return {
+    id: `ORNEK-${n + 1}`, index, title, subtitle: 'Örnek ünite · gerçeği henüz yok', icon,
+    color: kidsColor('', index), isNew: false, date: null, locked: false, bookCode: '', approval: '',
+    grammar: { ...empty, slots: [] }, listen: { ...empty, url: '', segments: [] },
+    dictation: { ...empty, url: '', segments: [] }, shadowing: { ...empty, url: '', segments: [], clips: [] },
+    drill: { ...empty, items: [] }, translate: { ...empty, items: [] },
+  }
+}
+function scenarioTopics(raw: KidsTopic[], sc: KidsScenario): KidsTopic[] {
+  const open = raw.filter(t => !t.locked)
+  if (sc === 'approved') {
+    const out = raw.map(t => (t === open[0] ? { ...t, approval: 'tamam' as const } : t))
+    if (open.length < 2) out.push(sampleUnit(0, raw.length))
+    return out
+  }
+  if (sc === 'long') {
+    const out = raw.map(t => ({ ...t }))
+    let n = 0
+    while (out.filter(t => !t.locked).length < 8) out.push(sampleUnit(n++, out.length))
+    out.filter(t => !t.locked).slice(0, 5).forEach(t => { t.approval = 'tamam' })
+    return out
+  }
+  return raw
+}
+// Önizlemede bitmiş sayılacak duraklar (altı durak her zaman açık: withPreviewSamples)
+function scenarioDone(topics: KidsTopic[], sc: KidsScenario): Set<string> {
+  const s = new Set<string>()
+  const open = topics.filter(t => !t.locked)
+  const all = (t: KidsTopic) => { ORDER.forEach(k => s.add(stepKey(t.id, k))); s.add(stepKey(t.id, 'hediye')) }
+  if ((sc === 'waiting' || sc === 'approved') && open[0]) all(open[0])
+  if (sc === 'long') {
+    open.slice(0, 5).forEach(t => { all(t); s.add(stepKey(t.id, 'kutlama')) })
+    if (open[5]) ORDER.slice(0, 3).forEach(k => s.add(stepKey(open[5].id, k)))
+  }
+  return s
 }
 
 // Ünitenin hediyesi: maskotun hediye listesinden ünite sırasıyla
@@ -613,6 +662,19 @@ function PlayButton({ playing, onClick, color, label, big }: { playing: boolean;
   )
 }
 
+// "Haritaya dön": durak ekranlarından tek dokunuşla ana haritaya (1 Aralık)
+const HomeCtx = createContext<(() => void) | null>(null)
+function HomeButton() {
+  const goHome = useContext(HomeCtx)
+  if (!goHome) return null
+  return (
+    <button type="button" className="kd-tap" onClick={goHome} aria-label="Haritaya dön" title="Haritaya dön"
+      style={{ width: 46, height: 46, flexShrink: 0, borderRadius: 14, background: '#FFFDF4', border: '2px solid #D5E2CC', color: '#245E4A', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14m6-12v14" /></svg>
+    </button>
+  )
+}
+
 // Kart ekranlarının ortak çerçevesi (durak rengiyle)
 function Frame({ topic, card, onBack, right, sub, children }: { topic: KidsTopic; card: KCard; onBack: () => void; right?: ReactNode; sub?: ReactNode; children: ReactNode }) {
   const s = STOP[card]
@@ -622,7 +684,7 @@ function Frame({ topic, card, onBack, right, sub, children }: { topic: KidsTopic
       <div className="kd-in" style={{ gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <BackButton label={topic.title} line={s.ring} onClick={onBack} />
-          {right}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{right}<HomeButton /></div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <img src={IMG(s.img)} alt="" style={{ width: 44, height: 44 }} />
@@ -831,9 +893,11 @@ function TopicMap({ theme, vis, current, onTopic }: { theme: KTheme; vis: { t: K
   )
 }
 
-// Ekran boyutu (tam ekran harita için)
+// Ekran boyutu (tam ekran harita için; kaydırma çubuğu hariç genişlik)
 function useViewport(): { w: number; h: number } {
-  const get = () => ({ w: typeof window === 'undefined' ? 390 : window.innerWidth, h: typeof window === 'undefined' ? 844 : window.innerHeight })
+  const get = () => (typeof window === 'undefined'
+    ? { w: 390, h: 844 }
+    : { w: document.documentElement?.clientWidth || window.innerWidth, h: window.innerHeight })
   const [v, setV] = useState(get)
   useEffect(() => {
     const on = () => setV(get())
@@ -844,269 +908,404 @@ function useViewport(): { w: number; h: number } {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Ana ekran = TAM EKRAN HARİTA (30 Kasım, taslağın yerleşimi + canlının
-// şeker pembe görünümü). Ekranın tamamı pastel manzara; beyaz noktalı yol
-// yukarıdan aşağı ekran boyunca kesilmeden iner. Yol üzerinde yalnızca
-// görünen üniteler (geçilenler + şimdiki); sonraki ünitelerin yeri HİÇ
-// gösterilmez (ne soluk ne kilitli). Maskot şimdiki ünitenin yanında.
-// Üniteye giriş YALNIZCA ünite durağından. Sol üstte ad/ödül/kalp şeridi,
-// sağ üstte yükleme/çıkış, sol altta Yuva ve My Brain düğmeleri.
+// ORMAN GÖRÜNÜMÜ (1 Aralık): yerleşim ve görünüm Figma Make orman tasarımından,
+// çalışma şekli bizim. Zemin resmi public/kids/map-forest.webp (1274×2576,
+// dikey, yolda 8 kum ovali). Her resim = bir bölüm = 8 ünite; 8'i geçince
+// altına aynı resim aynalanarak eklenir (YER TUTUCU – sonraki bölümün kendi
+// resmi gelecek). Üniteler RESMİN KOORDİNATINA bağlı (ekran yüzdesine değil);
+// dar ekranda resim ortadan kırpılır (resim en az 1000px genişlikte çizilir).
+// Gökyüzü / gece / hava efektleri yok (ayrı oturumda bakılacak).
 // ═══════════════════════════════════════════════════════════════════════════
-function KidsHome({ childName, theme, m, life, vis, current, counts, preview, showMemory, onBrain, onMemory, onTopic, onNest, onExit }: {
-  childName: string; theme: KTheme; m: Mascot; life: Life; vis: { t: KidsTopic; inf: UInfo }[]; current: { t: KidsTopic; inf: UInfo } | null
-  counts: Counts; preview: boolean; brainItems: MemoryItem[]; brainStatus: string; unut: UnutState; showMemory: boolean
+const MAP_RATIO = 2576 / 1274
+// Ovallerin resimdeki yeri (% x, % y) ve düğüm boyu (1000px genişlikte, piksel)
+const OVALS: [number, number, number][] = [
+  [48.0, 4.85, 60], [58.2, 9.24, 62], [44.1, 13.66, 64], [58.2, 18.71, 68],
+  [50.2, 28.53, 78], [50.2, 46.12, 82], [54.8, 62.31, 84], [49.6, 92.86, 90],
+]
+const PER_SECTION = OVALS.length
+// Harita ekranın en üstünden başlar (üst şerit yok – Hatice 1 Aralık 13:27)
+const MAP_TOP = 0
+const SECTIONS = ['Orman Girişi', 'Yaşlı Ağaçlar', 'Çiçekli Çayır', 'Gölet', 'Kıyı', 'Okyanus']   // yer tutucu adlar
+const sectionName = (k: number) => SECTIONS[((k % SECTIONS.length) + SECTIONS.length) % SECTIONS.length]
+const GROW = [1, 1.12, 1.25]   // maskot kupa kazandıkça büyür (yer tutucu basamaklar; görseller sonra tablodan)
+
+const FOREST_CSS = `
+.kf{font-family:'Nunito',system-ui,sans-serif;color:#183a3a}
+.kf-map{position:relative;overflow:hidden;background:#2b5438}
+.kf-tile{position:absolute;background:url(${MAP_IMG}) 0 0/100% 100% no-repeat}
+.kf-tile.flip{transform:scaleX(-1)}
+.kf-node{position:absolute;z-index:4;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;pointer-events:none}
+.kf-ring{pointer-events:auto;position:relative;display:grid;place-items:center;padding:0;border-radius:50%;background:#fffbe9;border:5px solid rgba(255,255,255,.95);box-shadow:0 10px 22px rgba(26,55,37,.35),0 0 0 3px rgba(47,99,72,.55);line-height:1;cursor:pointer;transition:transform .2s}
+@media (hover:hover){.kf-ring:hover{transform:scale(1.07)}}
+.kf-ring:active{transform:scale(.95)}
+.kf-ring.cur,.kf-ring.wait{box-shadow:0 12px 25px rgba(26,55,37,.4),0 0 0 4px #edb84a,0 0 0 10px rgba(255,255,255,.55)}
+.kf-ring.cur{animation:kfbreathe 2.4s ease-in-out infinite}
+.kf-ring.lock{background:rgba(225,232,214,.94);color:#7f8d7d;filter:saturate(.5)}
+.kf-prog{position:absolute;inset:-5px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 62%,#000 63%);mask:radial-gradient(circle,transparent 62%,#000 63%)}
+.kf-badge{position:absolute;right:-10px;bottom:-8px;width:32px;height:32px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 4px 10px rgba(0,0,0,.25)}
+.kf-badge img{width:22px;height:22px}
+.kf-lbl{margin-top:5px;padding:4px 12px 3px;border-radius:12px;border:2px solid rgba(255,255,255,.7);background:rgba(30,81,59,.93);color:#fff;text-align:center;white-space:nowrap;box-shadow:0 7px 15px rgba(21,54,39,.3)}
+.kf-lbl small{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:#efd58e}
+.kf-lbl strong{display:block;font:600 16px/1.1 'Fredoka',sans-serif}
+.kf-lbl em{display:block;font-style:normal;font-size:11px;font-weight:800;color:#d8e7d5}
+.kf-lbl.cur{background:#e97855}
+.kf-lbl.lock{background:rgba(60,80,70,.86)}
+.kf-mascot{position:absolute;z-index:5;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff,#fff3cf);border:4px solid #fff;box-shadow:0 0 0 6px rgba(255,236,160,.45),0 0 28px 8px rgba(255,236,160,.55),0 10px 20px rgba(20,50,35,.35)}
+.kf-soon{position:absolute;z-index:5;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.kf-soon span{padding:10px 16px;border-radius:18px;background:#fffdf4;font:600 18px 'Fredoka',sans-serif;box-shadow:0 10px 20px rgba(20,50,35,.3)}
+.kf-hud{position:fixed;z-index:20;left:0;right:0;top:0;padding:14px 14px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
+.kf-hud>*{pointer-events:auto}
+.kf-chip{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:22px;background:rgba(255,253,244,.92);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(18,56,40,.22);white-space:nowrap;min-width:0}
+.kf-av{width:40px;height:40px;flex:none;border-radius:14px;display:grid;place-items:center;color:#fff;font:700 21px 'Fredoka',sans-serif;background:linear-gradient(145deg,#ebae48,#d66d45)}
+.kf-nm{font:600 18px 'Fredoka',sans-serif}
+.kf-cnt{display:flex;align-items:center;gap:3px;font-weight:800;font-size:15px}
+.kf-cnt img{width:20px;height:20px}
+.kf-hearts{display:flex;gap:1px}
+.kf-hudr{display:flex;gap:8px;flex:none}
+.kf-hb{display:grid;place-items:center;width:44px;height:44px;border-radius:15px;background:rgba(255,253,244,.9);border:1px solid rgba(255,255,255,.8);color:#245e4a;box-shadow:0 8px 20px rgba(18,56,40,.2);cursor:pointer;padding:0}
+.kf-sec{position:fixed;z-index:20;right:10px;bottom:120px;width:46px;height:min(300px,42vh);display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0;border-radius:23px;background:rgba(255,253,244,.9);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 24px rgba(18,56,40,.22)}
+.kf-sec .n{font:600 13px 'Fredoka',sans-serif;color:#245e4a}
+.kf-sec .ln{position:relative;display:flex;flex-direction:column;gap:9px;align-items:center}
+.kf-sec .ln::before{content:"";position:absolute;top:4px;bottom:4px;width:2px;background:#c9dcc0}
+.kf-dot{position:relative;width:9px;height:9px;border-radius:50%;background:#c9dcc0}
+.kf-dot.on{background:#edb84a;box-shadow:0 0 0 3px rgba(237,184,74,.35)}
+.kf-dot.past{background:#245e4a}
+.kf-sec .sn{flex:1;writing-mode:vertical-rl;transform:rotate(180deg);font-weight:800;font-size:12px;color:#4d6b58;white-space:nowrap;overflow:hidden}
+.kf-dock{position:fixed;z-index:20;left:14px;bottom:14px;display:flex;gap:6px;padding:6px;border-radius:22px;background:rgba(255,253,244,.92);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(18,56,40,.22)}
+.kf-dock button{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:72px;padding:7px 8px 5px;border:0;border-radius:16px;background:none;color:#4f6352;font-size:11px;font-weight:800;cursor:pointer}
+.kf-dock button.main{background:#245e4a;color:#fff}
+.kf-dock .due{position:absolute;margin:-4px 0 0 30px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#e97855;color:#fff;font-size:11px;line-height:20px}
+@keyframes kfbreathe{50%{transform:scale(1.07)}}
+@keyframes kfwob{0%,100%{transform:rotate(0)}6%{transform:rotate(-1.4deg)}12%{transform:rotate(1.4deg)}18%{transform:rotate(-.8deg)}24%{transform:rotate(0)}}
+@keyframes kfglow{0%,100%{box-shadow:0 0 0 0 rgba(237,184,74,0)}50%{box-shadow:0 0 0 8px rgba(237,184,74,.28),0 0 26px rgba(237,184,74,.45)}}
+@keyframes kfwig{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(-12deg)}82%{transform:rotate(10deg)}88%{transform:rotate(-6deg)}}
+
+/* Ünite sayfası (Figma Make düzeni, orman arka planı) */
+.kf-unit{position:relative;min-height:100dvh;background:#2b5438}
+.kf-bg{position:fixed;inset:0;z-index:0;background:linear-gradient(rgba(37,85,63,.55),rgba(26,66,49,.82)),url(${MAP_IMG}) center 30%/cover}
+.kf-unit>header,.kf-unit>.kf-ubody{position:relative;z-index:1}
+.kf-uhead{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;min-height:180px;padding:22px 28px;background:linear-gradient(90deg,rgba(28,88,65,.92),rgba(88,132,80,.74)),url(${MAP_IMG}) center 12%/cover;box-shadow:0 6px 24px rgba(25,68,49,.25)}
+.kf-uback{display:grid;place-items:center;width:52px;height:52px;padding:0;border:1px solid rgba(255,255,255,.8);border-radius:50%;color:#1d4b3b;background:rgba(255,253,244,.94);box-shadow:0 8px 18px rgba(15,48,35,.2);cursor:pointer}
+.kf-utitle{color:#fff;text-shadow:0 2px 8px rgba(18,53,40,.38);min-width:0}
+.kf-utitle>small{color:#f3dda0;font-size:12px;font-weight:800;letter-spacing:.1em}
+.kf-utitle>div{display:flex;align-items:center;gap:13px}
+.kf-upet{display:grid;place-items:center;width:72px;height:72px;flex:none;border:3px solid rgba(255,255,255,.8);border-radius:22px;background:#fff9df}
+.kf-upet img{width:60px;height:60px}
+.kf-utitle h1{margin:0;font:600 clamp(32px,5vw,50px)/1 'Fredoka',sans-serif}
+.kf-utitle p{margin:4px 0 0;font-size:16px;font-weight:700}
+.kf-uprog{min-width:190px;padding:15px 17px;border:1px solid rgba(255,255,255,.78);border-radius:20px;color:#1d4b3b;background:rgba(255,253,244,.92);box-shadow:0 10px 25px rgba(18,54,38,.18)}
+.kf-uprog>span{display:flex;align-items:baseline;justify-content:space-between}
+.kf-uprog strong{font-size:14px}.kf-uprog b{font:600 25px 'Fredoka',sans-serif}
+.kf-ubar{height:8px;margin-top:7px;overflow:hidden;border-radius:99px;background:#dce7d8}
+.kf-ubar i{display:block;height:100%;border-radius:inherit;background:#edb84a;transition:width .5s}
+.kf-ubody{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:36px;width:min(100% - 48px,1280px);margin:0 auto;padding:30px 0 54px}
+.kf-trail{position:relative}
+.kf-trail::before{content:"";position:absolute;top:35px;bottom:35px;left:25px;width:4px;border-radius:9px;background:#c7dcc8}
+.kf-stop{position:relative;display:grid;grid-template-columns:52px 1fr;align-items:center;gap:15px}
+.kf-stop+.kf-stop{margin-top:16px}
+.kf-tdot{z-index:1;display:grid;place-items:center;width:52px;height:52px;border:4px solid #c7dcc8;border-radius:50%;background:#f4f8f2;color:#fff;font-weight:900}
+.kf-stop.focus .kf-tdot{border-color:#f1c861;background:#fff;box-shadow:0 5px 15px rgba(38,83,57,.18)}
+.kf-stop.focus .kf-tdot i{width:16px;height:16px;border-radius:50%;background:#245e4a}
+.kf-stop.done .kf-tdot{border-color:#3f9a63;background:#3f9a63}
+.kf-lcard{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:15px;width:100%;min-height:92px;padding:12px 16px;border:1px solid rgba(78,112,83,.18);border-radius:22px;color:#183a3a;background:rgba(255,255,251,.95);box-shadow:0 9px 23px rgba(20,50,30,.18);text-align:left;font:inherit;cursor:pointer;transition:transform .16s}
+@media (hover:hover){.kf-lcard:hover{transform:translateY(-3px)}}
+.kf-lcard:disabled{cursor:default;opacity:.75;transform:none}
+.kf-stop.focus .kf-lcard{border:2px solid #dfa83e;background:#fffbea}
+.kf-licon{display:grid;place-items:center;width:58px;height:58px;border:2px solid;border-radius:18px}
+.c-blue{color:#377a91;border-color:#83c8d2;background:#e7f7f5}.c-violet{color:#7463a8;border-color:#b9addf;background:#f1edfa}.c-green{color:#3d8065;border-color:#83caae;background:#e7f6ee}.c-gold{color:#ac742e;border-color:#e8bf69;background:#fff7dc}.c-pink{color:#b95878;border-color:#e9a2bb;background:#fce9f0}.c-orange{color:#aa6848;border-color:#e5a786;background:#fff0e7}
+.kf-lcopy strong{display:block;font:600 21px 'Fredoka',sans-serif}.kf-lcopy small{display:block;margin-top:2px;color:#62756d;font-size:14px;font-weight:700}
+.kf-ltag{min-width:76px;padding:9px 14px 7px;border:1px solid #c8dbcb;border-radius:999px;color:#245e4a;background:#fff;font-size:14px;font-weight:800;text-align:center;white-space:nowrap}
+.kf-stop.focus .kf-ltag{border-color:#245e4a;color:#fff;background:#245e4a}
+.kf-stop.done .kf-ltag{border-color:#9fd3b0;color:#23784a;background:#e6f6ec}
+.kf-uside{display:flex;flex-direction:column;gap:17px}
+.kf-scene{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:355px;overflow:hidden;border:1px solid rgba(78,112,83,.18);border-radius:32px;background:radial-gradient(circle at 50% 50%,rgba(255,244,186,.9),transparent 32%),linear-gradient(160deg,#d9edce,#b8d7ad);box-shadow:0 12px 30px rgba(20,50,30,.2)}
+.kf-scene::before,.kf-scene::after{content:"";position:absolute;bottom:-30px;width:220px;height:130px;border-radius:50%;background:#6f9c57}
+.kf-scene::before{left:-50px;transform:rotate(18deg)}.kf-scene::after{right:-50px;transform:rotate(-18deg)}
+.kf-scene .big{position:relative;z-index:2;width:190px;height:190px;display:grid;place-items:center;font-size:120px;line-height:1;filter:drop-shadow(0 14px 10px rgba(48,82,51,.2))}
+.kf-scene .big img{width:100%;height:100%}
+.kf-scene p{position:relative;z-index:3;margin:0;padding:8px 16px 6px;border-radius:99px;color:#1d4b3b;background:rgba(255,253,244,.9);font-size:13px;font-weight:800}
+.kf-ucard{padding:20px 22px;border:1px solid rgba(78,112,83,.18);border-radius:22px;background:rgba(255,255,251,.95);box-shadow:0 9px 23px rgba(20,50,30,.16)}
+.kf-ucard small{color:#b17829;font-size:11px;font-weight:800;letter-spacing:.1em}
+.kf-ucard h2{margin:2px 0 0;font:600 23px 'Fredoka',sans-serif}
+.kf-gift{display:flex;align-items:center;gap:14px;padding:15px 18px}
+.kf-gico{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:16px;color:#a36d2f;background:#fff1c7}
+.kf-gift.closed .kf-gico svg{animation:kfwig 2.2s ease-in-out infinite}
+.kf-gift strong{display:block;font:600 17px 'Fredoka',sans-serif}.kf-gift small{display:block;color:#64766d;font-size:13px;font-weight:700;letter-spacing:0}
+.kf-status{position:relative;display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:22px;background:#fff;border:2px solid #edb84a}
+.kf-status b{font-size:34px;line-height:1}.kf-status strong{display:block;font:600 19px 'Fredoka',sans-serif}.kf-status span span{display:block;color:#5e7067;font-size:14px;font-weight:700}
+.kf-status.wait{animation:kfwob 2.8s ease-in-out infinite,kfglow 2.8s ease-in-out infinite}
+.kf-status.wait::after{content:"";position:absolute;left:34px;bottom:-11px;width:20px;height:20px;background:#fff;border-right:2px solid #edb84a;border-bottom:2px solid #edb84a;transform:rotate(45deg)}
+.kf-status.ok{border-color:#9fd3b0;background:#f3fbf5}
+@media (max-width:860px){
+ .kf-uhead{grid-template-columns:auto 1fr;min-height:150px;padding:18px 22px}
+ .kf-uprog{grid-column:1/-1;min-width:0;padding:10px 14px}
+ .kf-upet{display:none!important}
+ .kf-ubody{grid-template-columns:1fr;gap:20px;width:calc(100% - 28px)}
+ .kf-uside{display:contents}
+ .kf-status{order:-1}.kf-trail{order:0}.kf-scene{order:1;min-height:250px}.kf-ucard{order:2}
+ .kf-scene .big{width:150px;height:150px;font-size:96px}
+}
+@media (max-width:520px){
+ .kf-uhead{gap:12px;padding:16px 14px}
+ .kf-uback{width:46px;height:46px}
+ .kf-utitle>small{font-size:9px}.kf-utitle h1{font-size:34px}.kf-utitle p{font-size:13px}
+ .kf-ubody{width:calc(100% - 20px);padding-top:16px}
+ .kf-stop{grid-template-columns:38px 1fr;gap:8px}.kf-trail::before{left:18px}
+ .kf-tdot{width:38px;height:38px;border-width:3px;font-size:14px}.kf-stop.focus .kf-tdot i{width:12px;height:12px}
+ .kf-lcard{min-height:80px;gap:10px;padding:10px;border-radius:18px}
+ .kf-licon{width:48px;height:48px}.kf-licon svg{width:26px;height:26px}
+ .kf-lcopy strong{font-size:18px}.kf-lcopy small{font-size:12px}
+ .kf-ltag{min-width:0;padding:6px 10px 5px;font-size:12px}
+ .kf-chip{gap:6px;padding:5px 10px 5px 5px}.kf-av{width:34px;height:34px;font-size:18px;border-radius:12px}.kf-nm{font-size:16px}.kf-hearts svg{width:12px;height:12px}
+ .kf-hb{width:40px;height:40px}
+}
+@media (prefers-reduced-motion: reduce){.kf-ring.cur,.kf-status.wait,.kf-gift.closed .kf-gico svg{animation:none}}
+`
+function ForestStyle() { return <style>{FOREST_CSS}</style> }
+
+function HeartIcon({ on }: { on: boolean }) {
+  return <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11Z" fill={on ? '#e97855' : '#d9d4c8'} /></svg>
+}
+const LockIcon = () => <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3m-11 0h12a1 1 0 0 1 1 1v9H5v-9a1 1 0 0 1 1-1Z" /></svg>
+
+// Haritadaki bir ünite: future = çocuk henüz göremez (yalnızca öğretmen önizlemesinde, kilitli)
+interface MapNode { t: KidsTopic; inf: UInfo; future: boolean }
+
+function KidsHome({ childName, m, life, nodes, current, counts, preview, showMemory, dueCount, homeScroll, onBrain, onMemory, onTopic, onNest, onExit }: {
+  childName: string; m: Mascot; life: Life; nodes: MapNode[]; current: { t: KidsTopic; inf: UInfo } | null
+  counts: Counts; preview: boolean; showMemory: boolean; dueCount: number; homeScroll: { current: number }
   onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
   const happy = happinessOf(counts.total)
   const vp = useViewport()
-  // Yol sütunu: telefonda ekran genişliği, geniş ekranda ortada en çok 560px
-  const colW = Math.min(vp.w, 560)
-  const sc = colW / 360                       // harita birimi → piksel
-  const TOP = 190, STEP = 160                  // ilk ünite yukarıdan, üniteler arası
-  const n = vis.length
-  const unitsH = TOP + Math.max(0, n - 1) * STEP + 230
-  const vh = Math.max(vp.h / sc, unitsH)       // harita en az bir ekran boyu
-  const pts = vis.map((_, i) => ({ x: i % 2 === 0 ? 120 : 240, y: TOP + i * STEP }))
-  // Yol: üstten girer, ünitelerden geçer, sonra ekranın altına kadar zikzakla sürer
-  const road: Pt[] = [{ x: 180, y: -20 }, ...pts]
-  let ry = (pts.length ? pts[pts.length - 1].y : TOP - STEP) + STEP
-  let k = pts.length
-  while (ry < vh + STEP) { road.push({ x: k % 2 === 0 ? 120 : 240, y: ry }); ry += STEP; k++ }
-  const seg = (a: Pt, b: Pt) => `M${a.x} ${a.y} C ${a.x} ${a.y + 70}, ${b.x} ${b.y - 70}, ${b.x} ${b.y}`
-  const curIdx = current ? vis.findIndex(v => v.t.id === current.t.id) : -1
-  const mascotAt = curIdx >= 0 ? pts[curIdx] : null
-  const pxH = vh * sc
-  // Süsler: iki yanda, yoldan uzak (yüzde konum, piksel yükseklik)
-  const decos: { img: string; side: 'l' | 'r'; y: number; w: number; cls?: string }[] = []
-  for (let y = 260, i = 0; y < pxH - 140; y += 230, i++) {
-    decos.push({ img: i % 3 === 0 ? theme.deco[1] : i % 3 === 1 ? theme.deco[0] : 'sparkles', side: i % 2 === 0 ? 'l' : 'r', y, w: i % 3 === 0 ? 58 : 34, cls: i % 3 === 0 ? undefined : 'kd-twinkle' })
+  const W = vp.w
+  const imgW = Math.min(1400, Math.max(W, 1000))   // dar ekranda ortadan kırpılır
+  const off = (W - imgW) / 2
+  const tileH = imgW * MAP_RATIO
+  const k = Math.min(1.2, imgW / 1000)
+  const slot = (i: number) => {
+    const sec = Math.floor(i / PER_SECTION)
+    const [ox, oy, os] = OVALS[i % PER_SECTION]
+    const x = sec % 2 ? 100 - ox : ox
+    return { x: off + (x / 100) * imgW, y: MAP_TOP + sec * tileH + (oy / 100) * tileH, size: Math.round(os * k) }
   }
-  const roundBtn = (label: string, img: string, onClick: () => void, bg: string) => (
-    <button className="kd-tap kd-lift" onClick={onClick} aria-label={label}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'none', padding: 0 }}>
-      <span style={{ width: 64, height: 64, borderRadius: 22, background: bg, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 12px 24px -12px ${theme.shadow}`, border: '3px solid #FFFFFF' }}>
-        <img src={IMG(img)} alt="" style={{ width: 40, height: 40 }} />
-      </span>
-      <span className="kd-f" style={{ padding: '2px 10px', borderRadius: 999, background: 'rgba(255,255,255,.92)', fontSize: 14, color: theme.ink }}>{label}</span>
-    </button>
-  )
-  return (
-    <div className="kd" style={{ position: 'relative', minHeight: '100dvh', background: theme.mapBg, color: theme.ink, overflowX: 'hidden' }}>
-      <KidsStyle />
-      <div style={{ position: 'relative', height: pxH }}>
-        {/* Gökyüzü süsleri */}
-        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '6%', top: 90, width: 120, opacity: 0.95 }} />
-        <img className="kd-floaty" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '8%', top: 150, width: 76, opacity: 0.85 }} />
-        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '58%', top: 40, width: 64, opacity: 0.8 }} />
-        {decos.map((d, i) => (
-          <img key={i} className={d.cls} src={IMG(d.img)} alt="" style={{ position: 'absolute', top: d.y, [d.side === 'l' ? 'left' : 'right']: `max(8px, calc(50% - ${colW / 2}px - ${d.w + 24}px))`, width: d.w, opacity: 0.95 } as CSSProperties} />
-        ))}
-        {/* Alttaki tepeler */}
-        <svg aria-hidden="true" viewBox="0 0 400 160" preserveAspectRatio="none" style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: 180 }}>
-          <path d="M0 80 Q100 24 200 70 T400 56 V160 H0Z" fill={theme.hill1} /><path d="M0 116 Q120 74 240 110 T400 96 V160 H0Z" fill={theme.hill2} />
-        </svg>
-        <img src={IMG(theme.deco[2])} alt="" style={{ position: 'absolute', right: '7%', bottom: 46, width: 64 }} />
+  const tiles = Math.max(1, Math.ceil(nodes.length / PER_SECTION))
+  const total = MAP_TOP + tiles * tileH
+  const curIdx = current ? nodes.findIndex(n => n.t.id === current.t.id) : -1
+  let lastOpen = -1
+  nodes.forEach((n, i) => { if (!n.future) lastOpen = i })
+  // Çocuk: harita son açık ünitenin biraz altında biter. Öğretmen: bütün harita.
+  const mapH = preview ? total : Math.min(total, Math.max(vp.h, (lastOpen >= 0 ? slot(lastOpen).y : 0) + vp.h * 0.45))
 
-        {/* Yol ve üniteler (ortadaki sütun) */}
-        <div style={{ position: 'absolute', top: 0, left: '50%', width: colW, height: pxH, transform: 'translateX(-50%)' }}>
-          <svg aria-hidden="true" viewBox={`0 0 360 ${vh}`} preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
-            {road.slice(1).map((p, i) => {
-              const d = seg(road[i], p)
-              const passed = i < vis.length && vis[i].inf.status === 'complete'
-              return (
-                <g key={i}>
-                  <path d={d} fill="none" stroke="#FFFFFF" strokeWidth="26" strokeLinecap="round" />
-                  <path d={d} fill="none" stroke={passed ? theme.road : theme.ring} strokeWidth={passed ? 8 : 4} strokeLinecap="round" strokeDasharray={passed ? undefined : '2 12'} />
-                </g>
-              )
-            })}
-          </svg>
-          {vis.map(({ t, inf }, i) => {
-            const p = pts[i]
-            const isCur = i === curIdx
-            const frac = inf.stops.length ? inf.done.length / inf.stops.length : 0
-            const size = isCur ? 104 : 88
-            const tip = inf.status === 'complete' ? 'Bitti! Kupanı kazandın' : inf.status === 'waiting' ? 'Öğretmenin bakıyor' : inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${inf.done.length}/${inf.stops.length}`
-            return (
-              <div key={t.id} className="kd-ndw" style={{ left: p.x * sc, top: p.y * sc, width: size }}>
-                <button className={'kd-nd' + (isCur ? ' kd-ring' : '')} onClick={() => onTopic(t.id)} aria-label={`${t.title}: ${tip}`}
-                  style={{ position: 'relative', width: size, height: size, borderRadius: '50%', border: 'none', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: `0 14px 26px -10px ${theme.shadow}` }}>
-                  <svg aria-hidden="true" viewBox="0 0 120 120" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-                    <circle cx="60" cy="60" r="54" fill="none" stroke={theme.accentSoft} strokeWidth="9" />
-                    <circle cx="60" cy="60" r="54" fill="none" stroke={theme.ring} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${Math.round(339 * (inf.status === 'progress' ? frac : 1))} 340`} />
-                  </svg>
-                  <span style={{ position: 'relative', fontSize: size * 0.48, lineHeight: 1 }}>{t.icon}</span>
-                  {inf.status === 'complete' && <img src={IMG('trophy')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 34 }} />}
-                  {inf.status === 'waiting' && <img src={IMG('hourglass')} alt="" style={{ position: 'absolute', right: -8, bottom: -6, width: 30 }} />}
-                </button>
-                <span className="kd-f" style={{ position: 'absolute', top: 'calc(100% + 8px)', left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '5px 14px', borderRadius: 999, background: isCur ? theme.accent : 'rgba(255,255,255,.92)', color: isCur ? '#FFFFFF' : theme.ink, fontSize: 17 }}>{t.title}</span>
-                <span className="kd-tip">{tip}</span>
-              </div>
-            )
-          })}
-          {/* Maskot: şimdiki ünitenin yanında */}
-          {mascotAt ? (
-            <div style={{ position: 'absolute', zIndex: 4, left: (mascotAt.x < 180 ? mascotAt.x + 64 : mascotAt.x - 64 - 84) * sc, top: mascotAt.y * sc - 70, width: 92 }}>
-              <MascotBtn m={m} life={life} style={{ width: 92 }} />
+  // Bölüm çubuğu: kaydırdıkça değişir
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    const on = () => setSec(Math.max(0, Math.min(tiles - 1, Math.floor((window.scrollY + window.innerHeight * 0.55 - MAP_TOP) / tileH))))
+    on()
+    window.addEventListener('scroll', on, { passive: true })
+    return () => window.removeEventListener('scroll', on)
+  }, [tiles, tileH])
+  // İlk açılışta sıradaki ünite ekranın ortasına gelsin
+  useLayoutEffect(() => {
+    if (homeScroll.current > 0) return
+    const y = slot(curIdx >= 0 ? curIdx : 0).y - window.innerHeight * 0.55
+    if (y > 0) window.scrollTo(0, y)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const edge = W > imgW ? { WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)', maskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)' } : {}
+  const grow = GROW[stageOf(counts.trophies)]
+  const ms = Math.round(74 * grow)
+  let mascot: ReactNode = null
+  if (curIdx >= 0) {
+    const p = slot(curIdx)
+    const ns = p.size + 12
+    const left = p.x > W / 2
+    mascot = (
+      <div className="kf-mascot" style={{ left: left ? p.x - ns / 2 - 16 - ms : p.x + ns / 2 + 16, top: p.y - ms * 0.75, width: ms, height: ms }}>
+        <MascotBtn m={m} life={life} style={{ width: ms * 0.8 }} />
+      </div>
+    )
+  } else {
+    const p = slot(0)
+    mascot = (
+      <div className="kf-soon" style={{ left: p.x, top: p.y - 40 }}>
+        <div className="kf-mascot" style={{ position: 'relative', width: 96, height: 96 }}><MascotBtn m={m} life={life} style={{ width: 76 }} /></div>
+        <span>Yakında yeni konular geliyor!</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="kd kf" style={{ position: 'relative', minHeight: '100dvh', background: '#2b5438', overflowX: 'hidden' }}>
+      <KidsStyle />
+      <ForestStyle />
+      <div className="kf-map" style={{ height: mapH }}>
+        {Array.from({ length: tiles }, (_, s) => (
+          <div key={s} aria-hidden="true" className={'kf-tile' + (s % 2 ? ' flip' : '')} style={{ left: off, top: MAP_TOP + s * tileH, width: imgW, height: tileH, ...edge }} />
+        ))}
+        {nodes.map((n, i) => {
+          const p = slot(i)
+          const isCur = i === curIdx
+          const st = n.future ? 'lock' : n.inf.status === 'complete' ? 'done' : n.inf.status === 'waiting' ? 'wait' : isCur ? 'cur' : 'open'
+          const size = isCur ? p.size + 12 : n.future ? p.size - 8 : p.size
+          const frac = n.inf.stops.length ? n.inf.done.length / n.inf.stops.length : 0
+          const sub = st === 'lock' ? 'Sonra açılacak' : st === 'done' ? 'Bitti' : st === 'wait' ? 'Öğretmenin bakıyor'
+            : n.inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${n.inf.done.length}/${n.inf.stops.length}`
+          return (
+            <div key={n.t.id} className="kf-node" style={{ left: p.x, top: p.y - size / 2 }}>
+              <button type="button" className={'kf-ring ' + st} onClick={() => onTopic(n.t.id)} aria-label={`Ünite ${i + 1}, ${n.t.title}: ${sub}`}
+                style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }}>
+                {isCur && frac > 0 && <span className="kf-prog" style={{ background: `conic-gradient(#3f9a63 ${frac * 360}deg, transparent 0)` }} />}
+                {st === 'lock' ? <LockIcon /> : <span aria-hidden="true">{n.t.icon}</span>}
+                {st === 'done' && <span className="kf-badge"><img src={IMG('trophy')} alt="" /></span>}
+                {st === 'wait' && <span className="kf-badge"><img src={IMG('hourglass')} alt="" /></span>}
+              </button>
+              <span className={'kf-lbl ' + st} aria-hidden="true"><small>ÜNİTE {i + 1}</small><strong>{n.t.title}</strong><em>{sub}</em></span>
             </div>
-          ) : (
-            <div style={{ position: 'absolute', zIndex: 4, left: '50%', top: TOP * sc, transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
-              <MascotBtn m={m} life={life} style={{ width: 110 }} />
-              <span className="kd-f" style={{ padding: '10px 16px', borderRadius: 18, background: '#FFFFFF', fontSize: 18 }}>Yakında yeni konular geliyor!</span>
-            </div>
-          )}
-        </div>
+          )
+        })}
+        {mascot}
       </div>
 
-      {/* Sol üst: ad, ödül, kalpler · sağ üst: yükle, çıkış */}
-      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20, padding: '14px 16px', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, pointerEvents: 'none' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'auto', minWidth: 0 }}>
-          <div className="kd-hud" style={{ display: 'flex', alignItems: 'center', borderRadius: 999, background: 'rgba(255,255,255,.9)', boxShadow: `0 10px 22px -14px ${theme.shadow}`, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
-            <span aria-hidden="true" className="kd-f kd-hudav" style={{ borderRadius: '50%', background: theme.accentSoft, color: theme.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>{childName.charAt(0)}</span>
-            <span className="kd-f" style={{ fontSize: 19 }}>{childName}</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: 15 }} aria-label={`${counts.total} ödül`}>
-              <img src={IMG('paws')} alt="" style={{ width: 22, height: 22 }} />{counts.total}
-            </span>
-            {counts.trophies > 0 && (
-              <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: 15 }} aria-label={`${counts.trophies} kupa`}>
-                <img src={IMG('trophy')} alt="" style={{ width: 20, height: 20 }} />{counts.trophies}
-              </span>
-            )}
-            <span aria-label={`Mutluluk ${happy} / 5`} className="kd-hudhearts" style={{ display: 'flex' }}><Hearts n={happy} img={m.heartImg} /></span>
-          </div>
-          {preview && <span style={{ alignSelf: 'flex-start', whiteSpace: 'nowrap', padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,.85)', fontSize: 12, fontWeight: 800, color: theme.sub }}>Önizleme · ilerleme kaydedilmez</span>}
+      {/* Üst: ad çipi (baş harf, ad, hediye, kupa, kalpler) · sağda yükle ve çıkış */}
+      <div className="kf-hud">
+        <div className="kf-chip">
+          <span className="kf-av" aria-hidden="true">{childName.charAt(0)}</span>
+          <span className="kf-nm">{childName}</span>
+          <span className="kf-cnt" aria-label={`${counts.total} hediye`}><img src={IMG('paws')} alt="" />{counts.total}</span>
+          {counts.trophies > 0 && <span className="kf-cnt" aria-label={`${counts.trophies} kupa`}><img src={IMG('trophy')} alt="" />{counts.trophies}</span>}
+          <span className="kf-hearts" aria-label={`Mutluluk ${happy} / 5`}>{[0, 1, 2, 3, 4].map(i => <HeartIcon key={i} on={i < happy} />)}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, pointerEvents: 'auto' }}>
-          <InstallButton variant="round" bg="rgba(255,255,255,.85)" fg={theme.accent} style={{ width: 46, height: 46 }} />
-          <button onClick={onExit} aria-label="Çıkış" className="kd-btn" style={{ width: 46, height: 46, borderRadius: '50%', background: 'rgba(255,255,255,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={theme.ink} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5" /><path d="M5 12h11" /></svg>
+        <div className="kf-hudr">
+          <InstallButton variant="round" bg="rgba(255,253,244,.9)" fg="#245e4a" style={{ width: 44, height: 44 }} />
+          <button type="button" onClick={onExit} aria-label="Çıkış" className="kf-hb">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></svg>
           </button>
         </div>
       </div>
 
-      {/* Sol alt: Yuva, My Brain (ve açıksa Memory) */}
-      <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 20, display: 'flex', gap: 12 }}>
-        {roundBtn('Yuva', theme.deco[2], onNest, theme.accentSoft)}
-        {roundBtn('My Brain', 'brain', onBrain, '#F0EAFF')}
-        {showMemory && roundBtn('Memory', 'sparkles', onMemory, '#FFF6D6')}
+      {/* Sağ kenar: bölüm çubuğu */}
+      <div className="kf-sec" aria-label={`Bölüm ${sec + 1} / ${tiles}: ${sectionName(sec)}`}>
+        <span className="n">{sec + 1}/{tiles}</span>
+        <span className="ln" aria-hidden="true">{Array.from({ length: tiles }, (_, i) => <i key={i} className={'kf-dot' + (i === sec ? ' on' : i < sec ? ' past' : '')} />)}</span>
+        <span className="sn" aria-hidden="true">{sectionName(sec)}</span>
       </div>
+
+      {/* Sol alt: Yuva, My Brain, (atanmış kart varsa) Memory */}
+      <nav className="kf-dock" aria-label="Hızlı erişim">
+        <button type="button" className="main" onClick={onNest}>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M3 11 12 4l9 7v10h-6v-6h-6v6H3V11Z" /></svg>Yuva
+        </button>
+        <button type="button" onClick={onBrain}>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M9.5 5.2a3.8 3.8 0 0 0-6 3.1v.5a4 4 0 0 0-1.2 6.8A4 4 0 0 0 6 21.4c1.6 0 3-.9 3.7-2.2V5.5m4.6-.3a3.8 3.8 0 0 1 6 3.1v.5a4 4 0 0 1 1.2 6.8 4 4 0 0 1-3.7 5.8c-1.6 0-3-.9-3.7-2.2V5.5" /></svg>My Brain
+        </button>
+        {showMemory && (
+          <button type="button" onClick={onMemory} aria-label={dueCount > 0 ? `Memory, ${dueCount} kart bekliyor` : 'Memory'}>
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7L12 3Z" /></svg>
+            {dueCount > 0 && <span className="due" aria-hidden="true">{dueCount}</span>}Memory
+          </button>
+        )}
+      </nav>
     </div>
   )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Ünite içi (30 Kasım): taslaktaki yerleşim, canlıdaki şeker pembe görünüm.
-// Üstte renkli bant (ünite adı, çocuğa seslenen satır, ilerleme x/n); solda
-// dikey ilerleme çizgisi üzerinde durak kartları (hepsi açık, sıradaki öne
-// çıkar; karta dokununca durak açılır – ara panel yok); sağda ünite görseli
-// (şimdilik ünitenin büyük simgesi), "Bu ünitede", sürpriz kartı ve durum.
-// HARİTA DEĞİL – ünite içi kendi yerleşimiyle.
+// Ünite sayfası (1 Aralık): Figma Make yerleşimi, orman arka planı. Üstte
+// orman resimli başlık bandı; solda altı durak (hepsi açık, sıradaki öne
+// çıkar); sağda maskot resim kartı, "Bu ünitede", sürpriz kartı. Telefonda
+// sıra: durum balonu → duraklar → resim → kartlar.
 // ═══════════════════════════════════════════════════════════════════════════
-function UnitPage({ topic, inf, theme, childName, onStart, onBack }: {
-  topic: KidsTopic; inf: UInfo; theme: KTheme; childName: string
+const STOP_COLOR: Record<KCard, string> = { listen: 'blue', grammar: 'violet', shadowing: 'green', dictation: 'gold', drill: 'pink', translate: 'orange' }
+function StopIcon({ k }: { k: KCard }) {
+  const p = {
+    listen: <path d="M4 17V9a8 8 0 0 1 16 0v8M4 14H2v5h4v-5H4Zm16 0h2v5h-4v-5h2Z" />,
+    grammar: <path d="M5 4h12a2 2 0 0 1 2 2v15H7a3 3 0 0 1-3-3V5a1 1 0 0 1 1-1Zm2 0v17m4-12h4m-4 4h4" />,
+    shadowing: <><rect height="13" rx="4" width="8" x="8" y="2" /><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-4 0h8" /></>,
+    dictation: <path d="m5 16-1 5 5-1L20 9l-4-4L5 16Zm8-8 4 4" />,
+    drill: <><circle cx="11" cy="13" r="8" /><circle cx="11" cy="13" r="4" /><path d="m14 10 7-7m-1 0h-4v4" /></>,
+    translate: <path d="M4 5h10M9 3v2c0 5-2 8-6 10m4-5c1 2 3 4 6 5m3-5 5 11m-7 0 5-11m-4 7h5" />,
+  }[k]
+  return <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{p}</svg>
+}
+
+function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
+  topic: KidsTopic; num: number; inf: UInfo; m: Mascot; childName: string
   onStart: (k: KCard) => void; onBack: () => void
 }) {
   const total = inf.stops.length
-  const pct = total ? Math.round((inf.done.length / total) * 100) : 0
-  const status = inf.status === 'waiting'
-    ? { img: 'hourglass', title: 'Hepsini bitirdin!', text: 'Öğretmenin bakıyor, kupan yolda.' }
-    : inf.status === 'complete' ? { img: 'trophy', title: 'Öğretmenin onayladı!', text: 'Yeni bir ünite açıldı.' }
-    : null
+  const doneN = inf.done.length
+  const pct = total ? Math.round((doneN / total) * 100) : 0
+  const section = sectionName(Math.floor((num - 1) / PER_SECTION))
   return (
-    <div className="kd" style={{ background: theme.page, color: theme.ink }}>
+    <div className="kd kf kf-unit">
       <KidsStyle />
-      <div style={{ position: 'relative', padding: '18px 20px 48px', background: theme.unitTop, overflow: 'hidden' }}>
-        <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: '34%', top: 8, width: 80, opacity: 0.85 }} />
-        <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', right: 22, bottom: 30, width: 30 }} />
-        <div className="kd-wrap kd-uhead" style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-            <RoundBack onClick={onBack} label="Panele dön" />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 14, fontWeight: 800, color: theme.accent, letterSpacing: '.03em' }}>Ünite {topic.index + 1}</div>
-              <h1 className="kd-f" style={{ fontSize: 'clamp(30px, 8vw, 42px)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span aria-hidden="true" style={{ fontSize: '0.9em' }}>{topic.icon}</span>{topic.title}
-              </h1>
-              <p style={{ margin: '4px 0 0', fontSize: 17, fontWeight: 700, color: theme.sub }}>Merhaba {childName}! Hadi başlayalım.</p>
-            </div>
-          </div>
-          <div style={{ minWidth: 200, padding: '12px 18px', borderRadius: 22, background: 'rgba(255,255,255,.75)', boxShadow: '0 6px 14px -8px rgba(40,20,60,.35)' }} aria-label={`İlerleme: ${inf.done.length} / ${total}`}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <span style={{ fontWeight: 800, fontSize: 15, color: theme.sub, display: 'flex', alignItems: 'center', gap: 6 }}><img src={IMG('paws')} alt="" style={{ width: 24, height: 24 }} />İlerleme</span>
-              <span className="kd-f" style={{ fontSize: 26 }}>{inf.done.length} / {total}</span>
-            </div>
-            <div style={{ height: 10, borderRadius: 999, background: theme.accentSoft, marginTop: 8, overflow: 'hidden' }}>
-              <div style={{ width: `${pct}%`, height: '100%', borderRadius: 999, background: theme.ring, transition: 'width .5s ease' }} />
-            </div>
+      <ForestStyle />
+      <div className="kf-bg" aria-hidden="true" />
+      <header className="kf-uhead">
+        <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+        </button>
+        <div className="kf-utitle">
+          <small>ÜNİTE {num} · {section.toLocaleUpperCase('tr')}</small>
+          <div>
+            <span className="kf-upet"><img src={IMG(m.base)} alt="" /></span>
+            <span style={{ minWidth: 0 }}>
+              <h1>{topic.title}</h1>
+              <p>Merhaba {childName}! Hadi başlayalım.</p>
+            </span>
           </div>
         </div>
-      </div>
-
-      <div className="kd-wrap">
-        <div className="kd-ubody kd-ulist">
-          {/* Sol: durak listesi */}
-          <div className="kd-col" style={{ position: 'relative', gap: 14 }}>
-            <div aria-hidden="true" className="kd-sline" style={{ position: 'absolute', top: 34, bottom: 34, width: 4, borderRadius: 4, background: theme.road, opacity: 0.7 }} />
-            {inf.stops.map((k, i) => {
-              const s = STOP[k]
-              const done = inf.done.includes(k)
-              const focus = k === inf.focus && inf.status === 'progress'
-              const loading = topic[k].state !== 'ok'
-              const tag = loading ? 'Hazırlanıyor' : done ? 'Bitti ✓' : focus ? 'Başla' : 'Aç'
-              return (
-                <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
-                  <span aria-hidden="true" className={'kd-sdot' + (focus ? ' kd-ring' : '')} style={{ ['--kd-ring' as string]: theme.ring + '88', flex: '0 0 auto', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? theme.ring : '#FFFFFF', border: `4px solid ${done || focus ? theme.ring : theme.accentSoft}`, color: '#FFFFFF', fontWeight: 900, fontSize: 18, zIndex: 1 }}>
-                    {done ? '✓' : <span style={{ width: 12, height: 12, borderRadius: '50%', background: focus ? theme.ring : 'transparent' }} />}
-                  </span>
-                  <button className="kd-tap kd-lift" disabled={loading} onClick={() => onStart(k)}
-                    aria-label={`${i + 1}. durak: ${s.label}${done ? ', bitti' : focus ? ', sıradaki' : ''}`}
-                    style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '12px 12px', borderRadius: 24, background: focus ? theme.accentSoft : '#FFFFFF', border: `3px solid ${focus ? theme.ring : 'transparent'}`, boxShadow: `0 12px 26px -20px ${theme.shadow}` }}>
-                    <span className="kd-sico" style={{ flex: '0 0 auto', background: s.tint, border: `3px solid ${s.ring}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <img src={IMG(s.img)} alt="" />
-                    </span>
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span className="kd-f kd-stitle" style={{ display: 'block', color: theme.ink }}>{i + 1}. {s.label}</span>
-                      <span className="kd-ssub" style={{ display: 'block', fontWeight: 700, color: theme.sub, marginTop: 2 }}>{s.sub}</span>
-                    </span>
-                    <span className="kd-f kd-stag" style={{ flex: '0 0 auto', textAlign: 'center', borderRadius: 999,
-                      background: focus ? theme.accent : done ? s.tint : '#FFFFFF', color: focus ? '#FFFFFF' : done ? s.deep : theme.accent,
-                      border: focus ? 'none' : `2px solid ${done ? s.ring : theme.accentSoft}` }}>{tag}</span>
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-
-          {/* Sağ: ünite görseli, açıklama, sürpriz, durum */}
-          <div className="kd-col">
-            <div aria-hidden="true" style={{ aspectRatio: '4 / 3', borderRadius: 28, background: `linear-gradient(160deg, #FFFFFF 0%, ${theme.accentSoft} 100%)`, border: `3px solid ${theme.accentSoft}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              <span className="kd-bob" style={{ fontSize: 'clamp(96px, 18vw, 150px)', lineHeight: 1 }}>{topic.icon}</span>
-            </div>
-            {status && (
-              <div className="kd-pop" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '16px 18px', borderRadius: 24, background: '#FFFFFF', border: `3px solid ${theme.ring}`, boxShadow: `0 14px 30px -20px ${theme.shadow}` }}>
-                <img src={IMG(status.img)} alt="" style={{ width: 48, height: 48 }} />
-                <div>
-                  <div className="kd-f" style={{ fontSize: 21 }}>{status.title}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: theme.sub, marginTop: 2 }}>{status.text}</div>
-                </div>
-              </div>
-            )}
-            {topic.subtitle && (
-              <div style={{ padding: '16px 20px', borderRadius: 24, background: theme.accentSoft }}>
-                <div className="kd-f" style={{ fontSize: 21 }}>Bu ünitede</div>
-                <div style={{ fontSize: 16, fontWeight: 700, color: theme.sub, marginTop: 4 }}>{topic.subtitle}</div>
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', borderRadius: 24, background: '#FFFFFF', border: `2px solid ${theme.accentSoft}` }}>
-              <span style={{ flex: '0 0 auto', width: 56, height: 56, borderRadius: 18, background: theme.accentSoft, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <img className={inf.gift ? undefined : 'kd-wig'} src={IMG('gift')} alt="" style={{ width: 36, height: 36 }} />
-              </span>
-              <div>
-                <div className="kd-f" style={{ fontSize: 20 }}>{inf.gift ? 'Sürprizini açtın!' : 'Bir sürpriz saklı'}</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: theme.sub, marginTop: 2 }}>{inf.gift ? 'Hediyen yuvada seni bekliyor.' : 'Bütün durakları bitirince açılır.'}</div>
-              </div>
-            </div>
-          </div>
+        <div className="kf-uprog" aria-label={`İlerleme ${doneN} / ${total}`}>
+          <span><strong>İlerleme</strong><b>{doneN} / {total}</b></span>
+          <div className="kf-ubar"><i style={{ width: `${Math.max(6, pct)}%` }} /></div>
         </div>
+      </header>
+
+      <div className="kf-ubody">
+        <section className="kf-trail" aria-label="Duraklar">
+          {inf.stops.map((k, i) => {
+            const s = STOP[k]
+            const done = inf.done.includes(k)
+            const focus = k === inf.focus && inf.status === 'progress'
+            const loading = topic[k].state !== 'ok'
+            const tag = loading ? 'Hazırlanıyor' : done ? 'Bitti ✓' : focus ? 'Başla' : 'Aç'
+            return (
+              <div key={k} className={'kf-stop' + (done ? ' done' : focus ? ' focus' : '')}>
+                <span className="kf-tdot" aria-hidden="true">{done ? '✓' : focus ? <i /> : null}</span>
+                <button type="button" className="kf-lcard" disabled={loading} onClick={() => onStart(k)}
+                  aria-label={`${i + 1}. durak: ${s.label}${done ? ', bitti' : focus ? ', sıradaki' : ''}`}>
+                  <span className={'kf-licon c-' + STOP_COLOR[k]}><StopIcon k={k} /></span>
+                  <span className="kf-lcopy"><strong>{i + 1}. {s.label}</strong><small>{s.sub}</small></span>
+                  <span className="kf-ltag">{tag}</span>
+                </button>
+              </div>
+            )
+          })}
+        </section>
+
+        <aside className="kf-uside">
+          {inf.status === 'waiting' && (
+            <div className="kf-status wait" role="status"><b>⏳</b><span><strong>Hepsini bitirdin!</strong><span>Öğretmenin bakıyor, kupan yolda.</span></span></div>
+          )}
+          {inf.status === 'complete' && (
+            <div className="kf-status ok"><b>🏆</b><span><strong>Öğretmenin onayladı!</strong><span>Yeni bir ünite açıldı.</span></span></div>
+          )}
+          <section className="kf-scene">
+            <div className="big"><img src={IMG(m.base)} alt="" /></div>
+            <p>{m.my} seninle öğrenmeye hazır!</p>
+          </section>
+          {topic.subtitle && (
+            <section className="kf-ucard"><small>BU ÜNİTEDE</small><h2>{topic.subtitle}</h2></section>
+          )}
+          <section className={'kf-ucard kf-gift' + (inf.gift ? '' : ' closed')}>
+            <span className="kf-gico">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M4 10h16v11H4V10Zm-1-4h18v4H3V6Zm9 0v15M12 6C9 6 6 4 7 2c1-2 5 1 5 4Zm0 0c3 0 6-2 5-4-1-2-5 1-5 4Z" /></svg>
+            </span>
+            <span><strong>{inf.gift ? 'Sürprizini açtın!' : 'Bir sürpriz saklı'}</strong><small>{inf.gift ? 'Hediyen yuvada seni bekliyor.' : 'Bütün durakları bitirince açılır.'}</small></span>
+          </section>
+        </aside>
       </div>
     </div>
   )
@@ -1165,6 +1364,7 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
             {m.rewards.map((r, ri) => {
               const k = r.img
               const n = counts.per[ri] ?? 0
+              if (n === 0) return null   // yuvada yalnızca kazanılmış hediyeler (gri/soluk hali yok)
               return (
                 <button key={k} className="kd-lift kd-tap" disabled={n === 0} aria-label={`${r.name}: ${n}`}
                   onClick={() => { setWiggle(k); life.tap(); window.setTimeout(() => setWiggle(w => (w === k ? null : w)), 900) }}
@@ -1479,10 +1679,27 @@ function KidsDrill({ topic, deps, onBack, onDone, card = 'drill' }: { topic: Kid
   const q = items[Math.min(st.i, items.length - 1)]
   const ok = st.status === 'ok'
   const hint = st.status === 'wrong' && q ? deps.answerHint(q.expected, st.typed) : null
+  // Mikrofon (P39): Drill tablosundaki "konusma" sütunu açıksa. Söylenen cümle
+  // kutuya yazılır; çocuk "Kontrol et"e basar ya da kutuda düzeltir. Ses saklanmaz.
+  const [canSpeak] = useState(() => speechSupported())
+  const speechOn = canSpeak && !!q?.speech
+  const ds = useDrillSpeech(t => setSt(p => (p.status === 'ok' ? p : { ...p, typed: t, status: 'idle' })))
 
   function check() {
     if (!q || ok || !st.typed.trim()) return
     const r = deps.answerHint(q.expected, st.typed)
+    // Konuşma cevapları: yalnızca mikrofonla verilen cevaplar (öğretmen önizlemesi yazılmaz)
+    if (speechOn && ds.heard) {
+      activitySpeech({
+        question_id: `${topic.id}|${card}|${st.i + 1}`,
+        question_text: `${card === 'drill' ? 'Drill' : 'Çeviri'}: ${q.cue}`,
+        question_type: 'fixed',
+        raw_text: ds.heard,
+        confirmed_text: st.typed.trim(),
+        input_mode: 'voice',
+        result: r.allOk ? 'correct' : 'wrong',
+      })
+    }
     if (!st.tried) {
       activityStat(card, s => {
         const ids: string[] = Array.isArray(s.topics) ? s.topics : (s.topics = [])
@@ -1499,13 +1716,15 @@ function KidsDrill({ topic, deps, onBack, onDone, card = 'drill' }: { topic: Kid
     setSt(p => ({ ...p, status: r.allOk ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !r.allOk), firstOk: p.firstOk + (r.allOk && !p.tried ? 1 : 0), stars: p.stars + (r.allOk && !p.tried ? 1 : 0), shake: r.allOk ? p.shake : p.shake + 1 }))
   }
   function next() {
+    ds.reset()
     if (st.i + 1 >= items.length) { setSt(p => ({ ...p, done: true, status: 'idle' })); setBurst(Date.now()); onDone(); return }
     setSt(p => ({ ...p, i: p.i + 1, typed: '', status: 'idle', tried: false, wrongFirst: false, revealed: false }))
     window.setTimeout(() => inputRef.current?.focus(), 50)
   }
   const canCheck = ok || !!st.typed.trim()
+  const listening = ds.rec.listening
   return (
-    <Frame topic={topic} card={card} onBack={onBack} right={<StarCounter n={st.stars} />}
+    <Frame topic={topic} card={card} onBack={() => { ds.reset(); onBack() }} right={<StarCounter n={st.stars} />}
       sub={!st.done ? <Dots total={items.length} current={st.i} done={ok} color={color} /> : undefined}>
       {st.done ? (
         <DoneBox title="Süpersin!" line={`İlk denemede ${st.firstOk} / ${items.length} doğru`} color={color} onAgain={() => setSt(fresh())} onBack={onBack} backLabel="Haritaya dön" />
@@ -1516,11 +1735,36 @@ function KidsDrill({ topic, deps, onBack, onDone, card = 'drill' }: { topic: Kid
             {q.model && <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 14, background: tone.soft, fontSize: 17, fontWeight: 700, color: '#5B5670' }}>Örnek: <b style={{ color: '#1E1B2E' }}>{deps.renderInline(q.model)}</b></div>}
             <div className="kd-h" style={{ marginTop: 8, fontSize: 30, lineHeight: 1.15 }}>{q.cue}</div>
           </div>
-          <label htmlFor="kd-drill" style={{ fontSize: 16, fontWeight: 800, color: '#3B3650', marginBottom: -8 }}>Cevabın</label>
-          <input id="kd-drill" ref={inputRef} key={`${st.i}-${st.shake}`} className={'kd-input' + (st.status === 'wrong' ? ' kd-shake' : '')} value={st.typed} readOnly={ok} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="Buraya yaz…"
-            onChange={e => { const v = e.target.value; setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
-            style={{ border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : `3px solid ${tone.line}`, background: ok ? '#F0FDF4' : '#FFFFFF' }} />
+          <label htmlFor="kd-drill" style={{ fontSize: 16, fontWeight: 800, color: '#3B3650', marginBottom: -8 }}>{speechOn ? 'Cevabın · yaz ya da mikrofona söyle' : 'Cevabın'}</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <input id="kd-drill" ref={inputRef} key={`${st.i}-${st.shake}`} className={'kd-input' + (st.status === 'wrong' ? ' kd-shake' : '')} value={st.typed} readOnly={ok} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder={speechOn ? 'Yaz ya da söyle…' : 'Buraya yaz…'}
+              onChange={e => { const v = e.target.value; setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
+              style={{ flex: 1, minWidth: 0, border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : `3px solid ${tone.line}`, background: ok ? '#F0FDF4' : '#FFFFFF' }} />
+            {speechOn && !ok && (
+              <button type="button" className={'kd-tap' + (listening ? ' kd-pulse' : '')} onClick={() => ds.rec.toggle()} aria-label={listening ? 'Dinlemeyi durdur' : 'Mikrofonla söyle'}
+                style={{ width: 62, height: 62, flexShrink: 0, borderRadius: '50%', background: listening ? color : '#FFFFFF', border: `3px solid ${color}`, color: listening ? '#FFFFFF' : color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                {listening
+                  ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg>
+                  : <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></svg>}
+              </button>
+            )}
+          </div>
+          {speechOn && !ok && listening && (
+            <div style={{ padding: '10px 14px', borderRadius: 16, background: '#F1F6FB', border: '2px solid #C9DCEC', fontSize: 16, fontWeight: 800, color: '#2F4F6B' }}>
+              Dinliyorum… Şimdi söyle!{ds.rec.interim && <div style={{ marginTop: 4, fontWeight: 700 }}>{ds.rec.interim}</div>}
+            </div>
+          )}
+          {speechOn && !ok && !listening && ds.rec.errorText && (
+            <div style={{ padding: '10px 14px', borderRadius: 16, background: '#FEF3C7', color: '#92400E', fontSize: 15, fontWeight: 700, lineHeight: 1.45 }}>{ds.rec.errorText}</div>
+          )}
+          {speechOn && !ok && !listening && ds.heard && st.status !== 'wrong' && (
+            <div style={{ padding: '12px 14px', borderRadius: 16, background: '#F1F6FB', border: '2px solid #C9DCEC', color: '#2F4F6B' }}>
+              <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 4 }}>Bunu mu söyledin?</div>
+              <HighlightedSentence text={ds.heard} size={22} />
+              <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>Doğruysa Kontrol et'e bas. Değilse kutuda düzelt.</div>
+            </div>
+          )}
           {ok && <OkBox wrongFirst={st.wrongFirst} />}
           {hint && (
             <div style={{ padding: '14px 16px', borderRadius: 20, background: '#FFF7ED', border: '2px solid #FDBA74' }}>
@@ -1662,7 +1906,7 @@ type Nav = { topic: string | null; card: KCard | null; nest: boolean }
 const depthOf = (n: Nav) => (n.card ? 2 : n.topic || n.nest ? 1 : 0)
 const HOME: Nav = { topic: null, card: null, nest: false }
 
-export function KidsArea({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll }: {
+export function KidsArea({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', onBrain, onMemory, onExit, homeScroll }: {
   childName: string
   childArea: ChildArea
   account: Account
@@ -1673,6 +1917,7 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   unut: UnutState
   showMemory: boolean
   persist: boolean      // false: öğretmen önizliyor, hiçbir şey kaydedilmez
+  scenario?: KidsScenario   // yalnızca önizlemede: giriş ekranındaki durum seçici
   onBrain: () => void
   onMemory: () => void
   onExit: () => void
@@ -1691,8 +1936,8 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
 
   // ── Durak kayıtları ──
   // Öğretmen önizlemesinde altı durak hep görünür (boşlar örnek içerikle)
-  const topics = useMemo(() => (persist ? rawTopics : rawTopics.map(withPreviewSamples)), [rawTopics, persist])
-  const [done, setDone] = useState<Set<string>>(() => new Set(persist ? readKidsLocal(uid).map(r => stepKey(r.unit_id, r.step)) : []))
+  const topics = useMemo(() => (persist ? rawTopics : scenarioTopics(rawTopics, scenario).map(withPreviewSamples)), [rawTopics, persist, scenario])
+  const [done, setDone] = useState<Set<string>>(() => (persist ? new Set(readKidsLocal(uid).map(r => stepKey(r.unit_id, r.step))) : scenarioDone(topics, scenario)))
   useEffect(() => {
     if (!persist) return undefined
     let alive = true
@@ -1713,11 +1958,22 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
     return true
   }, [persist, uid])
 
-  const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(null)
+  // Önizleme "Hepsi bitti · öğretmen bakıyor": açılışta ilk ünitenin sürpriz kutusu
+  const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(() => {
+    if (persist || scenario !== 'waiting') return null
+    const t0 = topics.find(t => !t.locked)
+    return t0 ? { topic: t0.id, gift: giftIndex(t0, m) } : null
+  })
 
   const vis = useMemo(() => visibleTopics(topics, done), [topics, done])
   const counts = useMemo(() => countRewards(topics, done, m), [topics, done, m])
   const current = vis.find(v => v.inf.status !== 'complete') ?? vis[vis.length - 1] ?? null
+  // Haritadaki üniteler: çocukta yalnızca görünenler; öğretmen önizlemesinde
+  // sonraki üniteler de kilitli olarak (çocuk hiç görmez)
+  const openTopics = useMemo(() => topics.filter(t => !t.locked), [topics])
+  const nodes: MapNode[] = useMemo(() => (persist
+    ? vis.map(v => ({ ...v, future: false }))
+    : openTopics.map((t, i) => ({ t, inf: unitInfo(t, done), future: i >= vis.length }))), [persist, vis, openTopics, done])
 
   const topic = nav.topic ? topics.find(t => t.id === nav.topic) ?? null : null
   const tInf = topic ? unitInfo(topic, done) : null
@@ -1752,6 +2008,13 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
     setNav(next)
   }
   const up = (n: Nav): Nav => (n.card ? { topic: n.topic, card: null, nest: false } : HOME)
+  // Haritaya dön: bütün ara ekranları atlar
+  const goHome = useCallback(() => {
+    const n = pushed.current
+    pushed.current = 0
+    setNav(HOME)
+    if (n > 0) { try { window.history.go(-n) } catch { /* yoksa yalnızca ekran değişir */ } }
+  }, [])
   function back() {
     if (pushed.current > 0) { try { window.history.back(); return } catch { /* aşağıda */ } }
     setNav(up(navRef.current))
@@ -1785,12 +2048,13 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   if (topic && nav.card) {
     const k = nav.card
     const onDone = () => cardDone(topic, k)
-    if (k === 'grammar') return <KidsGrammar topic={topic} deps={deps} onBack={back} onDone={onDone} />
-    if (k === 'listen') return <KidsListen topic={topic} onBack={back} onDone={onDone} />
-    if (k === 'dictation') return <KidsDictation topic={topic} deps={deps} onBack={back} onDone={onDone} />
-    if (k === 'drill') return <KidsDrill topic={topic} deps={deps} onBack={back} onDone={onDone} />
-    if (k === 'translate') return <KidsDrill key="translate" topic={topic} deps={deps} onBack={back} onDone={onDone} card="translate" />
-    return <KidsShadowing topic={topic} onBack={back} onDone={onDone} />
+    const screen = k === 'grammar' ? <KidsGrammar topic={topic} deps={deps} onBack={back} onDone={onDone} />
+      : k === 'listen' ? <KidsListen topic={topic} onBack={back} onDone={onDone} />
+      : k === 'dictation' ? <KidsDictation topic={topic} deps={deps} onBack={back} onDone={onDone} />
+      : k === 'drill' ? <KidsDrill topic={topic} deps={deps} onBack={back} onDone={onDone} />
+      : k === 'translate' ? <KidsDrill key="translate" topic={topic} deps={deps} onBack={back} onDone={onDone} card="translate" />
+      : <KidsShadowing topic={topic} onBack={back} onDone={onDone} />
+    return <HomeCtx.Provider value={goHome}>{screen}</HomeCtx.Provider>
   }
 
   const overlays = (
@@ -1810,7 +2074,7 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   if (topic && tInf) {
     return pokeRoot(
       <>
-        <UnitPage topic={topic} inf={tInf} theme={theme} childName={childName}
+        <UnitPage topic={topic} num={Math.max(1, openTopics.findIndex(t => t.id === topic.id) + 1)} inf={tInf} m={m} childName={childName}
           onStart={k => { life.poke(); open({ topic: topic.id, card: k, nest: false }) }}
           onBack={back} />
         {overlays}
@@ -1819,8 +2083,8 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   }
   return pokeRoot(
     <>
-      <KidsHome childName={childName} theme={theme} m={m} life={life} vis={vis} current={current} counts={counts} preview={!persist}
-        brainItems={brainItems} brainStatus={brainStatus} unut={unut} showMemory={showMemory}
+      <KidsHome childName={childName} m={m} life={life} nodes={nodes} current={current} counts={counts} preview={!persist}
+        showMemory={showMemory} dueCount={unut.dueCount} homeScroll={homeScroll}
         onBrain={onBrain} onMemory={onMemory} onExit={onExit}
         onTopic={id => open({ topic: id, card: null, nest: false })}
         onNest={() => open({ topic: null, card: null, nest: true })} />
