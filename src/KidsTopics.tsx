@@ -44,7 +44,11 @@ import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsSt
 
 // ── Veri biçimleri ───────────────────────────────────────────────────────────
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
-export interface KSeg { start: number; end: number; text: string; tr?: string }   // tr: Sahne'de Türkçesi (isteğe bağlı)
+export interface KSeg { start: number; end: number; text: string; tr?: string; kw?: string; pic?: string }   // tr: Sahne'de Türkçesi (Units: audio_video_srt_tr_url) · kw: anahtar kelime (sahne_kelimeler) · pic: cümlenin resmi (sahne_gorseller) – isteğe bağlı
+// Maskot sayfası (Sheets "maskot"): kupa eşiğine göre maskotun hâli – 3A, 1 Aralık
+export interface KMascotRow { cocuk: string; sira: number; evre: string; hal: string; kiyafet: string; kupa: number; boyut: number; gorsel: string; ad: string }
+// Hediyeler sayfası (Sheets "hediyeler"): sürpriz kutusundan çıkan eşyalar, ünite sırasıyla
+export interface KGiftRow { cocuk: string; sira: number; ad: string; en: string; gorsel: string }
 export interface KGrammarSlot { slot: number; label: string; blocks: { type: string; content: string }[] }
 export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean; tip?: string }   // tip: Çeviri'deki ipucu kutusu (Drill satırının target_structure'ı)   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
 export interface KColor { main: string; dark: string; soft: string; line: string; ink: string; bg: string }
@@ -110,8 +114,9 @@ export function kidsColor(name: string | undefined, index: number): KColor {
 }
 
 // Ad uzantısızsa .webp; uzantılıysa (ör. cat-line.svg) olduğu gibi
-const IMG = (n: string) => (n.includes('.') ? `/kids/${n}` : `/kids/${n}.webp`)
+const IMG = (n: string) => (/^(https?:|\/)/.test(n) ? n : n.includes('.') ? `/kids/${n}` : `/kids/${n}.webp`)
 const MAP_IMG = '/kids/map-forest.webp'
+const OCEAN_IMG = '/kids/map-ocean.webp'
 
 // ── Çocuğa göre tema ─────────────────────────────────────────────────────────
 type ChildArea = 'child_omur' | 'child_oztug'
@@ -173,13 +178,15 @@ const CARD_META: Record<KCard, { label: string; sub: string; bg: string }> = {
 const ACT_CARD: Record<KCard, string> = { grammar: 'grammar', listen: 'audio', dictation: 'dictation', drill: 'drill', shadowing: 'shadowing', translate: 'translate' }
 
 // ── Maskotlar ────────────────────────────────────────────────────────────────
-interface Reward { img: string; name: string }
+interface Reward { img: string; name: string; en?: string }   // en: İngilizce adı (dokununca söylenir; ezber yok)
 interface Mascot {
   base: string; happy: string; play: string; heartImg: string; toy: string; sound: string; label: string
   my: string; to: string; of: string; give: string   // Kedin / Kedine / Kedinin / Kediye ver
   stages: [string, string, string]
   rewards: Reward[]   // ünite başına tek hediye; ünite sırasıyla dönerek
   guests: Reward[]
+  // Maskot sayfasından gelen o anki hâl (KidsArea doldurur)
+  stageName?: string; mapScale?: number; nestScale?: number
 }
 const MASCOTS: Record<ChildArea, Mascot> = {
   child_omur: {
@@ -217,11 +224,11 @@ function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
 // kapalı durak gerçek içeriğiyle, içeriği olmayan durak ÖRNEK içerikle açılır;
 // kartın başlığında etiket görünür. Çocukların ekranı değişmez.
 const SAMPLE_SEGS: KSeg[] = [
-  { start: 0, end: 2.5, text: 'Ömür: I have a cat.', tr: 'Benim bir kedim var.' },
-  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat.", tr: 'Benim kedim yok.' },
-  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?', tr: 'Senin köpeğin var mı?' },
-  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!", tr: 'Hayır, yok. Benim bir arım var!' },
-  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?', tr: 'Onun bir evi var mı?' },
+  { start: 0, end: 2.5, text: 'Ömür: I have a cat.', tr: 'Benim bir kedim var.', kw: 'cat', pic: 'cat' },
+  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat.", tr: 'Benim kedim yok.', kw: "don't have" },
+  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?', tr: 'Senin köpeğin var mı?', kw: 'dog', pic: 'dog' },
+  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!", tr: 'Hayır, yok. Benim bir arım var!', kw: 'bee' },
+  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?', tr: 'Onun bir evi var mı?', kw: 'home', pic: 'house' },
   { start: 12.5, end: 15, text: 'Öztuğ: Yes, it does.', tr: 'Evet, var.' },
 ]
 const SAMPLE_DICT: KSeg[] = [
@@ -342,6 +349,59 @@ function countRewards(topics: KidsTopic[], done: Set<string>, m: Mascot): Counts
 }
 const stageOf = (trophies: number) => (trophies >= 3 ? 2 : trophies >= 1 ? 1 : 0)
 const STAGE_SCALE = [0.72, 0.86, 1]
+
+// ── Maskot hâlleri ve hediyeler: Sheets'ten (3A, 1 Aralık) ───────────────────
+// Tablo okunamazsa (ya da adresi henüz yoksa) aşağıdaki hazır listeler kullanılır –
+// Hatice'ye verilen Excel'le BİREBİR aynı. Basamaklar ünite başına değil, kupa
+// eşiğine göre (Hatice: "çok sık hayvan değişmesin"). Görsel boşsa şimdiki maskot.
+export const DEFAULT_MASCOT_ROWS: KMascotRow[] = [
+  { cocuk: 'omur', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: '', ad: 'Minik yavru' },
+  { cocuk: 'omur', sira: 2, evre: 'yavru', hal: '1', kiyafet: 'atkı', kupa: 2, boyut: 72, gorsel: '', ad: 'Atkılı minik yavru' },
+  { cocuk: 'omur', sira: 3, evre: 'yavru', hal: '2', kiyafet: '', kupa: 4, boyut: 82, gorsel: '', ad: 'Yavru' },
+  { cocuk: 'omur', sira: 4, evre: 'yavru', hal: '2', kiyafet: 'atkı', kupa: 6, boyut: 82, gorsel: '', ad: 'Atkılı yavru' },
+  { cocuk: 'omur', sira: 5, evre: 'yavru', hal: '3', kiyafet: '', kupa: 8, boyut: 92, gorsel: '', ad: 'Büyük yavru' },
+  { cocuk: 'omur', sira: 6, evre: 'yavru', hal: '3', kiyafet: 'atkı', kupa: 10, boyut: 92, gorsel: '', ad: 'Atkılı büyük yavru' },
+  { cocuk: 'oztug', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: '', ad: 'Yeni doğmuş orka' },
+  { cocuk: 'oztug', sira: 2, evre: 'yavru', hal: '2', kiyafet: '', kupa: 2, boyut: 86, gorsel: '', ad: 'Yavru orka' },
+  { cocuk: 'oztug', sira: 3, evre: 'genç', hal: '1', kiyafet: '', kupa: 4, boyut: 100, gorsel: '', ad: 'Genç orka' },
+]
+export const DEFAULT_GIFT_ROWS: KGiftRow[] = [
+  { cocuk: 'omur', sira: 1, ad: 'Yün yumağı', en: 'a ball of yarn', gorsel: 'yarn' },
+  { cocuk: 'omur', sira: 2, ad: 'Oyuncak fare', en: 'a toy mouse', gorsel: '' },
+  { cocuk: 'omur', sira: 3, ad: 'Minder', en: 'a cushion', gorsel: '' },
+  { cocuk: 'omur', sira: 4, ad: 'Mama kabı', en: 'a food bowl', gorsel: '' },
+  { cocuk: 'omur', sira: 5, ad: 'Tırmalama direği', en: 'a scratching post', gorsel: '' },
+  { cocuk: 'omur', sira: 6, ad: 'Zilli tasma', en: 'a collar with a bell', gorsel: 'bell' },
+  { cocuk: 'omur', sira: 7, ad: 'Kedi yatağı', en: 'a cat bed', gorsel: '' },
+  { cocuk: 'omur', sira: 8, ad: 'Oyuncak balık', en: 'a toy fish', gorsel: 'fish' },
+  { cocuk: 'oztug', sira: 1, ad: 'Balık', en: 'a fish', gorsel: 'fish' },
+  { cocuk: 'oztug', sira: 2, ad: 'Kalamar', en: 'a squid', gorsel: 'squid' },
+  { cocuk: 'oztug', sira: 3, ad: 'Deniz kabuğu', en: 'a seashell', gorsel: 'shell' },
+  { cocuk: 'oztug', sira: 4, ad: 'Mercan', en: 'coral', gorsel: 'coral' },
+  { cocuk: 'oztug', sira: 5, ad: 'Baloncuklar', en: 'bubbles', gorsel: 'bubbles' },
+]
+const whoOf = (area: ChildArea) => (area === 'child_omur' ? 'omur' : 'oztug')
+const rowsFor = <T extends { cocuk: string; sira: number }>(rows: T[] | undefined, def: T[], area: ChildArea): T[] => {
+  const w = whoOf(area)
+  const pick = (a: T[]) => a.filter(r => normTr(r.cocuk).includes(w)).sort((x, y) => x.sira - y.sira)
+  const fromSheet = rows ? pick(rows) : []
+  return fromSheet.length ? fromSheet : pick(def)
+}
+// O anki hâl: kupa eşiği kupaya ulaşmış son satır (eşiğe göre sıralı)
+function mascotRowAt(rows: KMascotRow[], trophies: number): { row: KMascotRow | null; idx: number } {
+  const sorted = rows.slice().sort((a, b) => a.kupa - b.kupa || a.sira - b.sira)
+  let idx = -1
+  sorted.forEach((r, i) => { if (r.kupa <= trophies) idx = i })
+  return { row: idx >= 0 ? sorted[idx] : sorted[0] ?? null, idx: Math.max(0, idx) }
+}
+// Tablodaki maskot hâliyle maskot (görsel boşsa şimdiki görsel kalır)
+function withStage(m: Mascot, rows: KMascotRow[], trophies: number): Mascot {
+  const { row } = mascotRowAt(rows, trophies)
+  if (!row) return m
+  const pct = row.boyut > 0 ? Math.min(140, Math.max(40, row.boyut)) / 100 : 1
+  const img = row.gorsel.trim()
+  return { ...m, base: img || m.base, happy: img || m.happy, play: img || m.play, stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
+}
 
 // ── Harita geometrisi (dikey zikzak yol, YUKARIDAN AŞAĞI) ────────────────────
 // İlk durak en üstte; yol aşağı iner. "top" = yolun sonu (kupa / kum saati),
@@ -936,7 +996,48 @@ const PER_SECTION = OVALS.length
 // Harita ekranın en üstünden başlar (üst şerit yok – Hatice 1 Aralık 13:27)
 const MAP_TOP = 0
 const SECTIONS = ['Orman Girişi', 'Yaşlı Ağaçlar', 'Çiçekli Çayır', 'Gölet', 'Kıyı', 'Okyanus']   // yer tutucu adlar
-const sectionName = (k: number) => SECTIONS[((k % SECTIONS.length) + SECTIONS.length) % SECTIONS.length]
+const sectionName = (k: number, area: ChildArea = 'child_omur') => {
+  const L = area === 'child_oztug' ? OCEAN_SECTIONS : SECTIONS
+  return L[((k % L.length) + L.length) % L.length]
+}
+// ── Öztuğ: SUALTI (3A, 1 Aralık) ────────────────────────────────────────────
+// Yapı ormanla BİREBİR aynı; yalnızca zemin resmi, ünite yerleri ve renkler
+// değişir (renkler Figma Make'teki sualtı paletinden). Şimdiki resimde yolda 4
+// taş halka var: ünite yerleri = 4 halka + aradaki kum yolda 4 nokta (YER TUTUCU).
+// Hatice 8 halkalı resmi verince halkalar ölçülüp buraya yazılacak.
+const OCEAN_OVALS: [number, number, number][] = [
+  [50.5, 28.0, 60], [54.4, 35.0, 64], [52.0, 45.0, 70], [62.0, 57.3, 80],
+  [38.9, 68.2, 84], [45.0, 76.5, 84], [50.7, 84.7, 90], [49.0, 95.0, 90],
+]
+const OCEAN_SECTIONS = ['Sığ Resif', 'Mercan Bahçesi', 'Yosun Ormanı', 'Batık Gemi', 'Derin Mavi']   // yer tutucu adlar (onaylanmadı)
+const AreaCtx = createContext<ChildArea>('child_omur')
+const useOcean = () => useContext(AreaCtx) === 'child_oztug'
+// Orman renkleri → sualtı renkleri (FOREST_CSS ve KS_CSS için). Doğru/yanlış
+// renkleri (yeşil/turuncu) ve altın sarısı değişmez.
+const OCEAN_SWAP: [string, string][] = [
+  [MAP_IMG, OCEAN_IMG],
+  ['#2b5438', '#0b3044'], ['#245e4a', '#07566d'], ['#1d4b3b', '#0b4a5e'], ['#183a3a', '#123c50'], ['#3f9a63', '#238f78'],
+  ['rgba(30,81,59,.93)', 'rgba(7,86,109,.93)'], ['rgba(60,80,70,.86)', 'rgba(40,70,90,.86)'], ['#e97855', '#f06f68'],
+  ['#c7dcc8', '#b7deda'], ['#dce7d8', '#d8efec'], ['#f4f8f2', '#f2fbfa'], ['#c9dcc0', '#b7deda'], ['#4d6b58', '#3d6577'], ['#4f6352', '#3f6070'],
+  ['#d5e2cc', '#c9e3e1'], ['#cfe0d1', '#bfdcdc'], ['#f3f9f1', '#eef8f8'], ['#f1f8ef', '#eef8f8'], ['#e6eee2', '#dcecec'], ['#dce7d9', '#d4e8e8'],
+  ['#eef4ec', '#e8f4f4'], ['#f6faf4', '#f2f9f9'], ['#8fc1a3', '#7fc3c8'], ['#9cc4a8', '#8cc6cc'], ['#b9cdbd', '#a9cfd2'], ['#e9f4e6', '#e3f3f3'],
+  ['#a9cfae', '#9dd0d3'], ['#e9f3e6', '#e3f2f2'], ['#3f5a48', '#2f5566'], ['#eef6ea', '#e8f5f5'], ['#cfe3c7', '#bfe0e0'], ['#e3efe1', '#ddf0f0'],
+  ['#b9d3bd', '#a9d3d6'], ['#c8dbcb', '#b6d9da'], ['#62756d', '#557080'], ['#5e7067', '#55707e'], ['#64766d', '#5a7380'], ['#69796f', '#5e7682'],
+  ['#55695e', '#4d6876'], ['#647a6e', '#5a7684'], ['#6b7c72', '#5f7682'], ['#60736a', '#56707e'], ['#839189', '#7d8f99'], ['#45604f', '#3d5e6e'],
+  ['#687a70', '#5e7684'], ['#8a9a90', '#7f949e'], ['#88948c', '#87969e'], ['#dcefd8', '#d6eff0'], ['#d8e7d5', '#cfe8ea'], ['#7f8d7d', '#7d8e98'],
+  ['rgba(225,232,214,.94)', 'rgba(214,232,234,.94)'], ['#cfe8c5,#a9cf9c 58%,#83af72', '#cdeef0,#9ad3da 58%,#5fb3c2'],
+  ['#568d54', '#2f8f8a'], ['#6ca05f', '#3fa59c'], ['#4d814c', '#287f7c'], ['#8eb179', '#7cc3c9'], ['#d9edce,#b8d7ad', '#d6f1f1,#a8dde0'], ['#6f9c57', '#3c9c98'],
+  ['rgba(78,126,78,.38)', 'rgba(40,120,140,.38)'], ['rgba(248,250,235,.96)', 'rgba(244,251,250,.96)'],
+  ...['rgba(26,55,37,', 'rgba(47,99,72,', 'rgba(20,50,35,', 'rgba(18,56,40,', 'rgba(15,48,35,', 'rgba(10,35,22,', 'rgba(15,45,28,', 'rgba(20,50,30,',
+    'rgba(21,54,39,', 'rgba(35,88,63,', 'rgba(20,60,40,', 'rgba(30,70,50,', 'rgba(62,89,52,', 'rgba(45,66,38,', 'rgba(48,82,51,', 'rgba(49,79,53,',
+    'rgba(38,83,57,', 'rgba(78,112,83,', 'rgba(59,112,76,', 'rgba(30,60,40,'].map(a => [a, 'rgba(8,48,70,'] as [string, string]),
+]
+function themedCss(css: string, ocean: boolean): string {
+  if (!ocean) return css
+  let out = css
+  for (const [a, b] of OCEAN_SWAP) out = out.split(a).join(b)
+  return out
+}
 const GROW = [1, 1.12, 1.25]   // maskot kupa kazandıkça büyür (yer tutucu basamaklar; görseller sonra tablodan)
 
 const FOREST_CSS = `
@@ -1071,7 +1172,7 @@ const FOREST_CSS = `
 }
 @media (prefers-reduced-motion: reduce){.kf-ring.cur,.kf-status.wait,.kf-gift.closed .kf-gico svg{animation:none}}
 `
-function ForestStyle() { return <style>{FOREST_CSS}</style> }
+function ForestStyle() { const ocean = useOcean(); return <style>{themedCss(FOREST_CSS, ocean)}</style> }
 
 function HeartIcon({ on }: { on: boolean }) {
   return <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11Z" fill={on ? '#e97855' : '#d9d4c8'} /></svg>
@@ -1087,6 +1188,9 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
   const happy = happinessOf(counts.total)
+  const area = useContext(AreaCtx)
+  const ocean = area === 'child_oztug'
+  const ovals = ocean ? OCEAN_OVALS : OVALS
   const vp = useViewport()
   const W = vp.w
   const imgW = Math.max(W, 1000)   // dar ekranda ortadan kırpılır
@@ -1095,7 +1199,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   const k = Math.min(1.2, imgW / 1000)
   const slot = (i: number) => {
     const sec = Math.floor(i / PER_SECTION)
-    const [ox, oy, os] = OVALS[i % PER_SECTION]
+    const [ox, oy, os] = ovals[i % PER_SECTION]
     const x = sec % 2 ? 100 - ox : ox
     return { x: off + (x / 100) * imgW, y: MAP_TOP + sec * tileH + (oy / 100) * tileH, size: Math.round(os * k) }
   }
@@ -1124,7 +1228,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   }, [])
 
   const edge = W > imgW ? { WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)', maskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)' } : {}
-  const grow = GROW[stageOf(counts.trophies)]
+  const grow = m.mapScale ?? GROW[stageOf(counts.trophies)]
   const ms = Math.round(74 * grow)
   let mascot: ReactNode = null
   if (curIdx >= 0) {
@@ -1147,7 +1251,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   }
 
   return (
-    <div className="kd kf" style={{ position: 'relative', minHeight: '100dvh', background: '#2b5438', overflowX: 'hidden' }}>
+    <div className="kd kf" style={{ position: 'relative', minHeight: '100dvh', background: ocean ? '#0b3044' : '#2b5438', overflowX: 'hidden' }}>
       <KidsStyle />
       <ForestStyle />
       <div className="kf-map" style={{ height: mapH }}>
@@ -1188,7 +1292,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
           <span className="kf-hearts" aria-label={`Mutluluk ${happy} / 5`}>{[0, 1, 2, 3, 4].map(i => <HeartIcon key={i} on={i < happy} />)}</span>
         </div>
         <div className="kf-hudr">
-          <InstallButton variant="round" bg="rgba(255,253,244,.9)" fg="#245e4a" style={{ width: 44, height: 44 }} />
+          <InstallButton variant="round" bg="rgba(255,253,244,.9)" fg={ocean ? '#07566d' : '#245e4a'} style={{ width: 44, height: 44 }} />
           <button type="button" onClick={onExit} aria-label="Çıkış" className="kf-hb">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></svg>
           </button>
@@ -1196,10 +1300,10 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
       </div>
 
       {/* Sağ kenar: bölüm çubuğu */}
-      <div className="kf-sec" aria-label={`Bölüm ${sec + 1} / ${tiles}: ${sectionName(sec)}`}>
+      <div className="kf-sec" aria-label={`Bölüm ${sec + 1} / ${tiles}: ${sectionName(sec, area)}`}>
         <span className="n">{sec + 1}/{tiles}</span>
         <span className="ln" aria-hidden="true">{Array.from({ length: tiles }, (_, i) => <i key={i} className={'kf-dot' + (i === sec ? ' on' : i < sec ? ' past' : '')} />)}</span>
-        <span className="sn" aria-hidden="true">{sectionName(sec)}</span>
+        <span className="sn" aria-hidden="true">{sectionName(sec, area)}</span>
       </div>
 
       {/* Sol alt: Yuva, My Brain, (atanmış kart varsa) Memory */}
@@ -1247,7 +1351,7 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
   const total = inf.stops.length
   const doneN = inf.done.length
   const pct = total ? Math.round((doneN / total) * 100) : 0
-  const section = sectionName(Math.floor((num - 1) / PER_SECTION))
+  const section = sectionName(Math.floor((num - 1) / PER_SECTION), useContext(AreaCtx))
   return (
     <div className="kd kf kf-unit">
       <KidsStyle />
@@ -1329,7 +1433,8 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
   const [guest] = useState(() => (Math.random() < 0.4 ? m.guests[Math.floor(Math.random() * m.guests.length)] : null))
   const [wiggle, setWiggle] = useState<string | null>(null)
   const orca = m.base === 'orca'
-  const size = Math.round(190 * STAGE_SCALE[stage])
+  const size = Math.round(190 * (m.nestScale ?? STAGE_SCALE[stage]))
+  const [said, setSaid] = useState<string | null>(null)
   return (
     <div className="kd" style={{ background: theme.nestBg, color: theme.ink }}>
       <KidsStyle />
@@ -1358,7 +1463,7 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
               <span className="kd-bubble kd-f" style={{ position: 'absolute', right: '70%', top: -30, padding: '5px 10px', borderRadius: '14px 14px 4px 14px', background: '#FFFFFF', fontSize: 15, whiteSpace: 'nowrap', animationDelay: '1.6s', animationDuration: '3.2s' }}>Merhaba!</span>
             </div>
           )}
-          <div style={{ position: 'absolute', left: '50%', bottom: 10, transform: 'translateX(-50%)', padding: '4px 14px', borderRadius: 999, background: 'rgba(255,255,255,.9)', fontSize: 14, fontWeight: 800, whiteSpace: 'nowrap' }}>{m.stages[stage]}</div>
+          <div style={{ position: 'absolute', left: '50%', bottom: 10, transform: 'translateX(-50%)', padding: '4px 14px', borderRadius: 999, background: 'rgba(255,255,255,.9)', fontSize: 14, fontWeight: 800, whiteSpace: 'nowrap' }}>{m.stageName ?? m.stages[stage]}</div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 16px', borderRadius: 22, background: 'rgba(255,255,255,.85)' }}>
@@ -1370,17 +1475,19 @@ function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m:
         <div style={{ padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -20px ${theme.shadow}`, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2 className="kd-f" style={{ fontSize: 22 }}>Topladıkların</h2>
           {counts.total === 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Ünitenin bütün duraklarını bitir, {m.to.toLocaleLowerCase('tr')} hediye kazan!</p>}
+          {counts.total > 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Bir eşyaya dokun, İngilizce adını duy.</p>}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 10 }}>
             {m.rewards.map((r, ri) => {
               const k = r.img
               const n = counts.per[ri] ?? 0
               if (n === 0) return null   // yuvada yalnızca kazanılmış hediyeler (gri/soluk hali yok)
+              // Dokununca İngilizce adı söylenir ve kısa süre görünür (ezber/soru yok – 1 Aralık)
               return (
-                <button key={k} className="kd-lift kd-tap" disabled={n === 0} aria-label={`${r.name}: ${n}`}
-                  onClick={() => { setWiggle(k); life.tap(); window.setTimeout(() => setWiggle(w => (w === k ? null : w)), 900) }}
+                <button key={k + ri} className="kd-lift kd-tap" disabled={n === 0} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}: ${n}`}
+                  onClick={() => { setWiggle(k); life.tap(); if (r.en) { sayEn(r.en, 0.85); setSaid(k) } window.setTimeout(() => { setWiggle(w => (w === k ? null : w)); setSaid(s => (s === k ? null : s)) }, 1800) }}
                   style={{ position: 'relative', aspectRatio: '1', borderRadius: 20, background: theme.page, border: `2px solid ${theme.accentSoft}`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6 }}>
                   <img className={wiggle === k ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" style={{ width: '56%', filter: n ? 'none' : 'grayscale(1)', opacity: n ? 1 : 0.3 }} />
-                  <span style={{ fontSize: 13, fontWeight: 800, color: theme.sub, textAlign: 'center', lineHeight: 1.1 }}>{r.name}</span>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: said === k ? theme.accent : theme.sub, textAlign: 'center', lineHeight: 1.1 }}>{said === k && r.en ? `🔊 ${r.en}` : r.name}</span>
                   {n > 0 && <span style={{ position: 'absolute', top: 6, right: 8, padding: '1px 7px', borderRadius: 999, background: theme.accent, color: '#FFFFFF', fontSize: 12, fontWeight: 800 }}>×{n}</span>}
                 </button>
               )
@@ -1407,7 +1514,7 @@ function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; 
       <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', right: -10, bottom: 120, width: 110, opacity: 0.85 }} />
       {!open ? (
         <>
-          <button className="kd-gift" onClick={() => { setOpen(true); setBurst(Date.now()) }} aria-label="Sürpriz kutusunu aç" style={{ position: 'relative', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
+          <button className="kd-gift" onClick={() => { setOpen(true); setBurst(Date.now()); if (r.en) window.setTimeout(() => sayEn(r.en as string, 0.85), 700) }} aria-label="Sürpriz kutusunu aç" style={{ position: 'relative', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
             <img src={IMG('gift')} alt="" style={{ width: 190, height: 190, filter: 'drop-shadow(0 20px 24px rgba(60,20,80,.35))' }} />
           </button>
           <h2 className="kd-f" style={{ position: 'relative', fontSize: 38, fontWeight: 700 }}>Bir sürprizin var!</h2>
@@ -1421,6 +1528,10 @@ function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; 
             <img className="kd-popin" src={IMG(r.img)} alt={r.name} style={{ width: 180, height: 180 }} />
           </div>
           <h2 className="kd-f" style={{ position: 'relative', fontSize: 34, fontWeight: 700 }}>{m.to} {r.name.toLocaleLowerCase('tr')} kazandın!</h2>
+          {r.en && (
+            <button type="button" onClick={() => sayEn(r.en as string, 0.85)} aria-label={`Dinle: ${r.en}`} className="kd-f"
+              style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 18px', borderRadius: 999, border: 'none', background: 'rgba(255,255,255,.9)', color: theme.accent, fontSize: 22, cursor: 'pointer' }}>🔊 {r.en}</button>
+          )}
           <p style={{ position: 'relative', margin: 0, fontSize: 17, fontWeight: 800 }}>{m.of} yuvasına eklendi.</p>
           <button className="kd-btn kd-f" onClick={onDone} style={{ position: 'relative', marginTop: 8, minHeight: 58, padding: '0 34px', borderRadius: 20, background: '#FFFFFF', color: theme.accent, fontSize: 21, boxShadow: '0 14px 24px -12px rgba(40,20,60,.6)' }}>{m.give}</button>
         </>
@@ -1556,6 +1667,9 @@ const KS_CSS = `
 .ks-spic{position:relative;display:grid;place-items:center;width:250px;height:250px}
 .ks-spic .glow{position:absolute;inset:0;border:2px dashed rgba(78,126,78,.38);border-radius:50%;background:radial-gradient(circle,rgba(255,244,182,.75),transparent 62%)}
 .ks-spic img{position:relative;width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 15px 10px rgba(62,89,52,.2))}
+.ks-kw{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:6px 14px 5px 10px;border:2px solid #fff;border-radius:99px;background:#edb84a;color:#4a3208;font:600 18px 'Fredoka',sans-serif;box-shadow:0 6px 14px rgba(60,40,10,.25);cursor:pointer;white-space:nowrap}
+.ks-kw.in{position:static;transform:none}
+.ks-kwx{color:#c0622f}
 .ks-who{padding:6px 16px 5px;border-radius:99px;color:#fff;background:#245e4a;font-size:13px;font-weight:800;letter-spacing:.05em}
 .ks-en{margin:0;font:600 clamp(28px,4vw,48px)/1.1 'Fredoka',sans-serif;color:#183a3a;text-wrap:balance}
 .ks-tr{margin:-4px 0 0;color:#60736a;font-size:18px;font-weight:700}
@@ -1671,7 +1785,7 @@ const KS_CSS = `
 }
 @media (prefers-reduced-motion: reduce){.ks-mic.on,.ks-orb.on,.ks-player.on .ks-wave i{animation:none}}
 `
-function KsStyle() { return <style>{KS_CSS}</style> }
+function KsStyle() { const ocean = useOcean(); return <style>{themedCss(KS_CSS, ocean)}</style> }
 
 const KS_SPK = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>
 const ksMic = (s: number) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
@@ -2008,12 +2122,30 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
 // ═══ SAHNE ═════════════════════════════════════════════════════════════════
 // Varsayılan: CÜMLE GÖRSELLERİ (büyük kart; konuşan, İngilizce büyük, Türkçesi
 // küçük). Üniteye video verilmişse VİDEO MODU: cümle cümle oynar ve durur.
+// Sahne: anahtar kelime cümlede renkli + küçük 🔊 etiketi (sade – 1 Aralık)
+function markKw(en: string, kw: string): ReactNode {
+  const k = kw.trim()
+  if (!k) return en
+  const esc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+  const re = new RegExp(`(^|[^A-Za-z'])(${esc})(?=$|[^A-Za-z'])`, 'i')
+  const mm = en.match(re)
+  if (!mm || mm.index === undefined) return en
+  const at = mm.index + mm[1].length
+  return <>{en.slice(0, at)}<span className="ks-kwx">{en.slice(at, at + mm[2].length)}</span>{en.slice(at + mm[2].length)}</>
+}
+function KwChip({ w, inline }: { w: string; inline?: boolean }) {
+  return (
+    <button type="button" className={'ks-kw' + (inline ? ' in' : '')} onClick={() => sayEn(w, 0.8)} aria-label={`Kelimeyi dinle: ${w}`}>
+      {KS_SPK}<span>{w}</span>
+    </button>
+  )
+}
 function KidsListen({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
   const { url, segments } = topic.listen
   const isVideo = /\.(mp4|mov|webm|m4v)(\?|$)/i.test(url)
   const lines = segments.map(s => {
     const mm = s.text.match(/^([^:]{1,24}):\s+(.+)$/)
-    return { who: mm ? mm[1].trim() : '', en: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', start: s.start, end: s.end }
+    return { who: mm ? mm[1].trim() : '', en: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', kw: (s.kw ?? '').trim(), pic: (s.pic ?? '').trim(), start: s.start, end: s.end }
   })
   const audio = useKidsAudio()
   const vref = useRef<HTMLVideoElement>(null)
@@ -2073,9 +2205,15 @@ function KidsListen({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: M
           <KsDone title="Sonuna kadar izledin!" lines={[]} onAgain={() => { setFin(false); goTo(0) }} onBack={onBack} />
         ) : L && (
           <>
-            {!isVideo && <div className="ks-spic"><span className="glow" /><img src={IMG(m.base)} alt="" /></div>}
+            {/* Cümlenin resmi (sahne_gorseller; boşsa maskot) + anahtar kelime etiketi (sahne_kelimeler) */}
+            {!isVideo && (
+              <div className="ks-spic"><span className="glow" /><img key={L.pic || 'm'} src={L.pic ? picSrc(L.pic) : IMG(m.base)} alt="" />
+                {L.kw && <KwChip w={L.kw} />}
+              </div>
+            )}
             {L.who && <span className="ks-who">{L.who.toLocaleUpperCase('tr')}</span>}
-            <h2 className="ks-en">{L.en}</h2>
+            <h2 className="ks-en">{markKw(L.en, L.kw)}</h2>
+            {isVideo && L.kw && <KwChip w={L.kw} inline />}
             {L.tr && <p className="ks-tr">{L.tr}</p>}
             <div className="ks-btns">
               {isVideo
@@ -2558,9 +2696,44 @@ type Nav = { topic: string | null; card: KCard | null; nest: boolean }
 const depthOf = (n: Nav) => (n.card ? 2 : n.topic || n.nest ? 1 : 0)
 const HOME: Nav = { topic: null, card: null, nest: false }
 
-export function KidsArea({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', onBrain, onMemory, onExit, homeScroll }: {
+// Tablet dik tutulursa: "Tableti yan çevir" (yalnızca dokunmatik, en az 600px
+// genişlikte dik ekranda; telefonlar ve bilgisayar etkilenmez – 1 Aralık)
+const ROT_CSS = `
+.kd-rot{display:none}
+@media (orientation:portrait) and (min-width:600px) and (pointer:coarse){
+ .kd-rot{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;background-size:cover;background-position:center 22%}
+ .kd-rot>div{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:420px;padding:28px 30px;border-radius:30px;background:rgba(255,253,244,.96);box-shadow:0 18px 40px rgba(0,0,0,.3);text-align:center;font-family:'Nunito',system-ui,sans-serif}
+ .kd-rot b{display:block;font-size:64px;line-height:1;animation:kdrot 2.4s ease-in-out infinite}
+ .kd-rot h2{margin:0;font:600 30px 'Fredoka',sans-serif}
+ .kd-rot p{margin:0;font-size:17px;font-weight:700;opacity:.75}
+}
+@keyframes kdrot{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+@media (prefers-reduced-motion: reduce){.kd-rot b{animation:none}}
+`
+function RotateHint({ area }: { area: ChildArea }) {
+  const ocean = area === 'child_oztug'
+  return (
+    <div className="kd-rot" role="alert" style={{ backgroundImage: `url(${ocean ? OCEAN_IMG : MAP_IMG})`, color: ocean ? '#123c50' : '#183a3a' }}>
+      <style>{ROT_CSS}</style>
+      <div><b aria-hidden="true"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg></b><h2>Tableti yan çevir</h2><p>Yatay tutunca harita ve dersler daha güzel görünür.</p></div>
+    </div>
+  )
+}
+
+export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
+  return (
+    <AreaCtx.Provider value={props.childArea}>
+      <KidsAreaInner {...props} />
+      <RotateHint area={props.childArea} />
+    </AreaCtx.Provider>
+  )
+}
+
+function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', onBrain, onMemory, onExit, homeScroll, mascotRows, giftRows }: {
   childName: string
   childArea: ChildArea
+  mascotRows?: KMascotRow[]   // Sheets "maskot" (yoksa hazır liste)
+  giftRows?: KGiftRow[]       // Sheets "hediyeler" (yoksa hazır liste)
   account: Account
   topics: KidsTopic[]
   deps: KidsDeps
@@ -2576,7 +2749,13 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   homeScroll: { current: number }
 }) {
   const theme = THEMES[childArea]
-  const m = MASCOTS[childArea]
+  // Hediyeler tablodan (sırayla); maskotun hâli aşağıda kupaya göre
+  const gifts = useMemo(() => rowsFor(giftRows, DEFAULT_GIFT_ROWS, childArea), [giftRows, childArea])
+  const stagesRows = useMemo(() => rowsFor(mascotRows, DEFAULT_MASCOT_ROWS, childArea), [mascotRows, childArea])
+  const mBase = useMemo<Mascot>(() => {
+    const b = MASCOTS[childArea]
+    return gifts.length ? { ...b, rewards: gifts.map(g => ({ img: g.gorsel.trim() || 'gift', name: g.ad || g.en, en: g.en.trim() || undefined })) } : b
+  }, [childArea, gifts])
   const uid = account.id
   const wide = useWide()
   const [nav, setNav] = useState<Nav>(HOME)
@@ -2614,11 +2793,13 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(() => {
     if (persist || scenario !== 'waiting') return null
     const t0 = topics.find(t => !t.locked)
-    return t0 ? { topic: t0.id, gift: giftIndex(t0, m) } : null
+    return t0 ? { topic: t0.id, gift: giftIndex(t0, mBase) } : null
   })
 
   const vis = useMemo(() => visibleTopics(topics, done), [topics, done])
-  const counts = useMemo(() => countRewards(topics, done, m), [topics, done, m])
+  const counts = useMemo(() => countRewards(topics, done, mBase), [topics, done, mBase])
+  // Maskotun o anki hâli: maskot sayfasında kupa eşiği ulaşılan son satır
+  const m = useMemo(() => withStage(mBase, stagesRows, counts.trophies), [mBase, stagesRows, counts.trophies])
   const current = vis.find(v => v.inf.status !== 'complete') ?? vis[vis.length - 1] ?? null
   // Haritadaki üniteler: çocukta yalnızca görünenler; öğretmen önizlemesinde
   // sonraki üniteler de kilitli olarak (çocuk hiç görmez)
@@ -2634,7 +2815,11 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
 
   // Kutlanmamış, öğretmenin "tamam" dediği konu (kart açık değilken gösterilir)
   const finaleTopic = !nav.card && !surprise && !nav.nest ? vis.find(v => v.inf.status === 'complete' && !v.inf.celebrated)?.t ?? null : null
-  const grewTo = finaleTopic && stageOf(counts.trophies) > stageOf(counts.trophies - 1) ? m.stages[stageOf(counts.trophies)] : null
+  const grewTo = (() => {
+    if (!finaleTopic) return null
+    const now = mascotRowAt(stagesRows, counts.trophies), before = mascotRowAt(stagesRows, counts.trophies - 1)
+    return now.row && now.idx > before.idx ? (now.row.ad || null) : null
+  })()
 
   const showSurprise = !!surprise && !nav.card
   const actsKey = nav.card ? '' : nav.topic ? (m.base === 'orca' ? 'toy,peek,sound,scratch' : 'toy,peek,scratch,sound') : 'hop,sound'

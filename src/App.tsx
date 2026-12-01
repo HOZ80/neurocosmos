@@ -32,7 +32,7 @@ import { readSpeechColumn, readSpeechSwitch, speechSupported, useDrillSpeech, Dr
 import type { SpeechStageKey } from './speechInput'
 import { KidsArea, normTr, parseKidsDate, kidsColor, parseKidsChoices } from './KidsTopics'
 import type { KidsScenario } from './KidsTopics'
-import type { KidsTopic, KidsDeps, KDrillItem, KState } from './KidsTopics'
+import type { KidsTopic, KidsDeps, KDrillItem, KState, KSeg, KMascotRow, KGiftRow } from './KidsTopics'
 
 // Hafıza beyni (three.js içerir) — sadece Memory sayfası açılınca yüklenir.
 const MemoryBrain = lazy(() => import('./MemoryBrain'))
@@ -3218,6 +3218,11 @@ const UNUT_BRAIN_ID = '__unutmama__'
 // Öğrencileri yönet > Unutmama kartları). "Neurocosmos - My Memory Cards"
 // tablosu arşivdir; site onu okumaz.
 
+// Çocuk paneli: maskot hâlleri ve hediyeler (3A, 1 Aralık). Hatice iki sekmeyi
+// "Web'de yayınla"yınca CSV adresleri buraya yazılır. Boşken (ya da okunamazsa)
+// KidsTopics.tsx'teki hazır listeler (Excel'le aynı) kullanılır.
+const KIDS_MASCOT_SHEET_CSV_URL: string = ''
+const KIDS_GIFTS_SHEET_CSV_URL: string = ''
 const SCENE_CHARACTERS_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRaUcai7WmP71DGXSTRXK95Tw1TLG0LlPvwM6Om7B5jq3wZPEdk3HimYd0hMTTgSw/pub?gid=943347820&single=true&output=csv'
 
 // ─── Grammar Sheet types & parser ────────────────────────────────────────────
@@ -3437,6 +3442,9 @@ interface UnitRow {
   shadowing_srt_url: string
   audio_video_url: string
   audio_video_srt_url: string
+  audio_video_srt_tr_url: string   // çocuk Sahne'si: aynı zamanlamalı Türkçe altyazı (.srt) – 3A, 1 Aralık
+  sahne_kelimeler: string          // çocuk Sahne'si: cümle başına anahtar kelime, cümle sırasıyla "|" ile (boş olan cümlede yok)
+  sahne_gorseller: string          // çocuk Sahne'si: cümle başına resim, cümle sırasıyla "|" ile (boş olan cümlede maskot)
   shadowing_clips: string
   shadowing_texts: string
   shadowing_speech: boolean    // shadowing_konusma sütunu: boş = açık, "kapalı" = kapalı
@@ -3505,6 +3513,26 @@ function isLockedCell(v: string | undefined): boolean {
   return !cellWordIs(v, OPEN_WORDS)
 }
 
+// Çocuk Sahne'si (3A, 1 Aralık): İngilizce cümlelere Türkçe altyazıyı, anahtar
+// kelimeyi ve resmi ekler. Türkçe .srt aynı zamanlamalıdır: cümle sayısı aynıysa
+// sırayla, değilse zamanı en çok örtüşen Türkçe cümle alınır. sahne_kelimeler /
+// sahne_gorseller: cümle sırasıyla "|" ile (boş parça = o cümlede yok).
+function kidsSceneSegs(en: DictationSegment[], tr: DictationSegment[], kwCell: string, picCell: string): KSeg[] {
+  const split = (c: string) => (c ? c.split(/\||\n/).map(x => x.trim()) : [])
+  const kws = split(kwCell), pics = split(picCell)
+  const trFor = (s: DictationSegment, i: number): string | undefined => {
+    if (!tr.length) return undefined
+    if (tr.length === en.length) return tr[i].text
+    let best: DictationSegment | null = null, bestO = 0
+    for (const t of tr) {
+      const o = Math.min(s.end, t.end) - Math.max(s.start, t.start)
+      if (o > bestO) { bestO = o; best = t }
+    }
+    return best?.text
+  }
+  return en.map((s, i) => ({ ...s, tr: trFor(s, i), kw: kws[i] || undefined, pic: pics[i] || undefined }))
+}
+
 function splitClipTexts(str: string): string[] {
   if (!str) return []
   return str.split('|').map(x => x.trim()).filter(Boolean)
@@ -3530,6 +3558,9 @@ function parseUnitsSheet(rows: Record<string, string>[]): UnitsSheetData {
         shadowing_srt_url: normalizeFileUrl(r.shadowing_srt_url),
         audio_video_url: normalizeFileUrl(r.audio_video_url),
         audio_video_srt_url: normalizeFileUrl(r.audio_video_srt_url),
+        audio_video_srt_tr_url: normalizeFileUrl(r.audio_video_srt_tr_url),
+        sahne_kelimeler: r.sahne_kelimeler?.trim() || '',
+        sahne_gorseller: r.sahne_gorseller?.trim() || '',
         shadowing_clips: r.shadowing_clips?.trim() || '',
         shadowing_texts: r.shadowing_texts?.trim() || '',
         shadowing_speech: readSpeechSwitch(r, 'shadowing_konusma'),
@@ -4830,6 +4861,29 @@ async function loadChildBrain(accountId: string, childArea: AreaId, asTeacher: b
 // Çocuk ekranlarının sitedeki ortak parçaları kullanması için (ipucu, cevap kontrolü, yazı biçimi)
 const KIDS_DEPS: KidsDeps = { renderInline: renderInlineMarkup, answerHint, showExpected: formatExpectedForDisplay }
 
+// Maskot / hediyeler sayfaları: sütun adları Excel'deki başlıklar
+function parseKidsMascotRows(rows: Record<string, string>[]): KMascotRow[] {
+  const num = (v: string | undefined, d: number) => { const n = parseFloat((v ?? '').replace(',', '.').replace('%', '')); return Number.isFinite(n) ? n : d }
+  return rows.filter(r => (r.cocuk ?? '').trim()).map((r, i) => ({
+    cocuk: r.cocuk.trim(), sira: num(r.sira, i + 1), evre: (r.evre ?? '').trim(), hal: (r.hal ?? '').trim(), kiyafet: (r.kiyafet ?? '').trim(),
+    kupa: num(r.kupa_esigi, 0), boyut: num(r.boyut, 100), gorsel: (r.gorsel ?? '').trim(), ad: (r.ad ?? '').trim(),
+  }))
+}
+function parseKidsGiftRows(rows: Record<string, string>[]): KGiftRow[] {
+  return rows.filter(r => (r.cocuk ?? '').trim() && ((r.ad ?? '').trim() || (r.ingilizce ?? '').trim())).map((r, i) => {
+    const n = parseFloat(r.sira ?? '')
+    return { cocuk: r.cocuk.trim(), sira: Number.isFinite(n) ? n : i + 1, ad: (r.ad ?? '').trim(), en: (r.ingilizce ?? '').trim(), gorsel: (r.gorsel ?? '').trim() }
+  })
+}
+function useKidsSheet<T>(url: string, parse: (rows: Record<string, string>[]) => T[]): T[] | undefined {
+  const [rows, setRows] = useState<T[] | undefined>(undefined)
+  useEffect(() => {
+    if (!url) return
+    return loadCachedThenFresh(url, text => { const p = parse(parseCSV(text)); if (p.length > 0) setRows(p) }, { accept: looksLikeCsv })
+  }, [url, parse])
+  return rows
+}
+
 function ChildDashboard({ childName, childArea, unitTitles, onExit, account, memoryEnabled, topics }: { childName: string; childArea: 'child_omur' | 'child_oztug'; unitTitles: Record<string, string>; onExit: () => void; account: Account; memoryEnabled: boolean; topics: KidsTopic[] }) {
   const accountId = account.id
   // My Brain: veritabanından (ChildBrain.tsx). memoryEnabled kapalıysa öğretmen önizliyor.
@@ -4842,6 +4896,8 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
   const sampleUnut = useSampleUnutmama()
   const unut = memoryEnabled ? realUnut : sampleUnut
   const [scenario] = useState<KidsScenario>(() => (memoryEnabled ? 'start' : readKidsScenario()))
+  const mascotRows = useKidsSheet(KIDS_MASCOT_SHEET_CSV_URL, parseKidsMascotRows)
+  const giftRows = useKidsSheet(KIDS_GIFTS_SHEET_CSV_URL, parseKidsGiftRows)
   const [showMemory, setShowMemory] = useState(false)
   const panelScroll = useRef(0)
   useActivityPlace(showBrain ? { card: 'brain', level: 'Çocuk', depth: 2 } : showMemory ? { card: 'memory', level: 'Çocuk', depth: 2 } : null)
@@ -4884,6 +4940,8 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
       onMemory={() => { panelScroll.current = window.scrollY; setShowMemory(true); window.scrollTo(0, 0) }}
       onExit={onExit}
       homeScroll={panelScroll}
+      mascotRows={mascotRows}
+      giftRows={giftRows}
     />
   )
 }
@@ -5168,33 +5226,36 @@ export default function App() {
   const [dictationSrtByUnit, setDictationSrtByUnit] = useState<Record<string, DictationSegment[]>>({})
   const [shadowingSrtByUnit, setShadowingSrtByUnit] = useState<Record<string, DictationSegment[]>>({})
   const [mediaSrtByUnit, setMediaSrtByUnit] = useState<Record<string, DictationSegment[]>>({})
+  const [mediaTrSrtByUnit, setMediaTrSrtByUnit] = useState<Record<string, DictationSegment[]>>({})   // çocuk Sahne'sinin Türkçesi
 
   // Altyazılar eskiden tek tek, sırayla iniyordu (biri bitmeden öbürü başlamıyordu).
   // Artık önce kayıtlı kopyalar hemen kullanılır, taze kopyalar hep birlikte
   // (paralel) indirilir. Taze kopya inmezse kayıtlı kopya kalır.
   // Liste yalnızca altyazı adresleri değişince yeniden kurulur.
   const srtJobsKey = unitsSheetData
-    ? JSON.stringify(Object.values(unitsSheetData.unitsByLevel).flat().map(r => [r.unit_id, r.dictation_srt_url || '', r.shadowing_srt_url || '', r.audio_video_srt_url || '']))
+    ? JSON.stringify(Object.values(unitsSheetData.unitsByLevel).flat().map(r => [r.unit_id, r.dictation_srt_url || '', r.shadowing_srt_url || '', r.audio_video_srt_url || '', r.audio_video_srt_tr_url || '']))
     : ''
   useEffect(() => {
     if (!srtJobsKey) return
-    const rows = JSON.parse(srtJobsKey) as [string, string, string, string][]
-    type Kind = 0 | 1 | 2   // 0: dikte, 1: shadowing, 2: ses/video
+    const rows = JSON.parse(srtJobsKey) as [string, string, string, string, string][]
+    type Kind = 0 | 1 | 2 | 3   // 0: dikte, 1: shadowing, 2: ses/video, 3: ses/video Türkçesi (çocuk Sahne'si)
     const jobs: { unitId: string; kind: Kind; url: string }[] = []
-    for (const [unitId, d, sh, m] of rows) {
+    for (const [unitId, d, sh, m, mtr] of rows) {
       if (d) jobs.push({ unitId, kind: 0, url: d })
       if (sh) jobs.push({ unitId, kind: 1, url: sh })
       if (m) jobs.push({ unitId, kind: 2, url: m })
+      if (mtr) jobs.push({ unitId, kind: 3, url: mtr })
     }
     if (!jobs.length) return
     let cancelled = false
 
     function apply(texts: (string | null)[]) {
-      const out: Record<string, DictationSegment[]>[] = [{}, {}, {}]
+      const out: Record<string, DictationSegment[]>[] = [{}, {}, {}, {}]
       jobs.forEach((j, i) => { out[j.kind][j.unitId] = texts[i] != null ? parseSRT(texts[i] as string) : [] })
       setDictationSrtByUnit(out[0])
       setShadowingSrtByUnit(out[1])
       setMediaSrtByUnit(out[2])
+      setMediaTrSrtByUnit(out[3])
     }
 
     ;(async () => {
@@ -5495,7 +5556,7 @@ export default function App() {
         bookCode: r.kitap_kodu.toUpperCase(),
         approval: cellWordIs(r.onay, YES_WORDS) || normTr(r.onay) === 'tamam' ? 'tamam' : '',
         grammar: { state: state(r.grammar_locked, slots.length > 0), slots },
-        listen: { state: state(r.audio_locked, !!r.audio_video_url), url: r.audio_video_url, segments: clean(mediaSrtByUnit[id]) },
+        listen: { state: state(r.audio_locked, !!r.audio_video_url), url: r.audio_video_url, segments: kidsSceneSegs(clean(mediaSrtByUnit[id]), clean(mediaTrSrtByUnit[id]), r.sahne_kelimeler, r.sahne_gorseller) },
         dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor), gaps: r.dictation_bosluk.split(/[,;]+/).map(x => x.trim()).filter(Boolean), fullN: Number.isFinite(fullN) && fullN >= 0 ? fullN : undefined },
         shadowing: clips.length > 0
           ? { state: state(r.shadowing_locked, true), url: '', segments: clips.map((_, k) => ({ start: 0, end: 0, text: clipTexts[k] ?? '' })), clips, speech: r.shadowing_speech }
