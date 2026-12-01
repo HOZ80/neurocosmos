@@ -30,7 +30,7 @@ import { checkDictation, buildNameSet, namesInSentence, parseNameCell } from './
 import { DictNamesBar, DictChips, DictNotes, DictHintLine } from './DictationReview'
 import { readSpeechColumn, readSpeechSwitch, speechSupported, useDrillSpeech, DrillSpeechNotice, MicButton, useShadowSpeech, ShadowSpeechBox } from './speechInput'
 import type { SpeechStageKey } from './speechInput'
-import { KidsArea, normTr, parseKidsDate, kidsColor } from './KidsTopics'
+import { KidsArea, normTr, parseKidsDate, kidsColor, parseKidsChoices } from './KidsTopics'
 import type { KidsScenario } from './KidsTopics'
 import type { KidsTopic, KidsDeps, KDrillItem, KState } from './KidsTopics'
 
@@ -154,6 +154,8 @@ interface DrillTopic {
   hints?: Partial<Record<keyof DrillTopic['stages'], string>> // konuya özel yönlendirme — boşsa sabit genel açıklama kullanılır
   speech?: SpeechStageKey[]    // Drill tablosundaki "konusma" sütunu: konuşmayla cevabın açık olduğu aşamalar (boş = yalnız yazı)
   speechWarning?: string       // "konusma" sütununda tanınmayan değerler
+  kidsChoice?: string          // Çocuk Drill'i: secmeli_items – hızlı tur "soru:doğru/yanlış/yanlış" (1 Aralık)
+  kidsDistract?: string        // Çocuk Çevirisi: ceviri_sasirtma – şaşırtmaca kelime havuzu (boşsa otomatik)
 }
 
 interface DrillProgress {
@@ -3440,6 +3442,8 @@ interface UnitRow {
   shadowing_speech: boolean    // shadowing_konusma sütunu: boş = açık, "kapalı" = kapalı
   dictation_goster: string     // isteğe bağlı: Dictation'da isim olarak gösterilecek kelimeler (virgülle)
   dictation_sor: string        // isteğe bağlı: Dictation'da öğrenciden beklenecek kelimeler (virgülle)
+  dictation_bosluk: string     // çocuk Dictation'ı: boşluk olacak kelimeler (virgülle; boşsa hepsi tam cümle)
+  dictation_tam: string        // çocuk Dictation'ı: son kaç cümle tam cümle (boşsa 2)
   // Kart kilitleri — true = kilitli (kart öğrenciye hiç gösterilmez)
   grammar_locked: boolean
   audio_locked: boolean
@@ -3531,6 +3535,8 @@ function parseUnitsSheet(rows: Record<string, string>[]): UnitsSheetData {
         shadowing_speech: readSpeechSwitch(r, 'shadowing_konusma'),
         dictation_goster: r.dictation_goster?.trim() || '',
         dictation_sor: r.dictation_sor?.trim() || '',
+        dictation_bosluk: r.dictation_bosluk?.trim() || '',
+        dictation_tam: r.dictation_tam?.trim() || '',
         grammar_locked: isLockedCell(r.grammar_locked),
         audio_locked: isLockedCell(r.audio_locked),
         dictation_locked: isLockedCell(r.dictation_locked),
@@ -3736,6 +3742,8 @@ function rowsToDrillTopics(rows: Record<string, string>[]): DrillTopic[] {
       },
       speech: speechCol.stages.length ? speechCol.stages : undefined,
       speechWarning: speechCol.unknown.length ? speechCol.unknown.join(', ') : undefined,
+      kidsChoice: r.secmeli_items?.trim() || undefined,
+      kidsDistract: r.ceviri_sasirtma?.trim() || undefined,
     }
   })
 }
@@ -5463,10 +5471,14 @@ export default function App() {
             if (it.isMarker) { model = it.modelOverride; continue }
             if (!it.expected) continue
             const into = stage === 'cue_response' ? translateItems : drillItems
-            into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected, speech: !!t.speech?.includes(stage) })
+            into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected, speech: !!t.speech?.includes(stage), tip: stage === 'cue_response' ? t.target || undefined : undefined })
           }
         }
       }
+      // Hızlı tur (secmeli_items) ve Çeviri şaşırtmacaları (ceviri_sasirtma) – 1 Aralık
+      const choiceItems = (drillSheetData?.[id] ?? []).flatMap(t => parseKidsChoices(t.kidsChoice))
+      const distract = (drillSheetData?.[id] ?? []).flatMap(t => (t.kidsDistract ?? '').split(',').map(x => x.trim()).filter(Boolean))
+      const fullN = parseInt(r.dictation_tam, 10)
       const date = parseKidsDate(r.tarih)
       const dictWanted = !!r.dictation_audio_url && !!r.dictation_srt_url
       const shWanted = clips.length === 0 && !!r.shadowing_audio_url && !!r.shadowing_srt_url
@@ -5484,12 +5496,12 @@ export default function App() {
         approval: cellWordIs(r.onay, YES_WORDS) || normTr(r.onay) === 'tamam' ? 'tamam' : '',
         grammar: { state: state(r.grammar_locked, slots.length > 0), slots },
         listen: { state: state(r.audio_locked, !!r.audio_video_url), url: r.audio_video_url, segments: clean(mediaSrtByUnit[id]) },
-        dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor) },
+        dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor), gaps: r.dictation_bosluk.split(/[,;]+/).map(x => x.trim()).filter(Boolean), fullN: Number.isFinite(fullN) && fullN >= 0 ? fullN : undefined },
         shadowing: clips.length > 0
           ? { state: state(r.shadowing_locked, true), url: '', segments: clips.map((_, k) => ({ start: 0, end: 0, text: clipTexts[k] ?? '' })), clips, speech: r.shadowing_speech }
           : { state: state(r.shadowing_locked, clean(shSegs).length > 0, shWanted && shSegs === undefined), url: r.shadowing_audio_url, segments: clean(shSegs), clips: [], speech: r.shadowing_speech },
-        drill: { state: state(r.drill_locked, drillItems.length > 0), items: drillItems },
-        translate: { state: state(r.drill_locked, translateItems.length > 0), items: translateItems },   // kilidi Drill'inkiyle aynı
+        drill: { state: state(r.drill_locked, drillItems.length > 0 || choiceItems.length > 0), items: drillItems, choices: choiceItems },
+        translate: { state: state(r.drill_locked, translateItems.length > 0), items: translateItems, distract },   // kilidi Drill'inkiyle aynı
       }
     })
   }

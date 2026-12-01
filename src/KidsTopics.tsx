@@ -44,9 +44,9 @@ import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsSt
 
 // ── Veri biçimleri ───────────────────────────────────────────────────────────
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
-export interface KSeg { start: number; end: number; text: string }
+export interface KSeg { start: number; end: number; text: string; tr?: string }   // tr: Sahne'de Türkçesi (isteğe bağlı)
 export interface KGrammarSlot { slot: number; label: string; blocks: { type: string; content: string }[] }
-export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean }   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
+export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean; tip?: string }   // tip: Çeviri'deki ipucu kutusu (Drill satırının target_structure'ı)   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
 export interface KColor { main: string; dark: string; soft: string; line: string; ink: string; bg: string }
 
 export interface KidsTopic {
@@ -63,10 +63,10 @@ export interface KidsTopic {
   approval: 'tamam' | ''   // Units'teki "onay" sütunu (onay kutusu)
   grammar: { state: KState; slots: KGrammarSlot[] }
   listen: { state: KState; url: string; segments: KSeg[] }
-  dictation: { state: KState; url: string; segments: KSeg[]; namesShow?: string[]; namesAsk?: string[] }   // names*: Units'teki dictation_goster / dictation_sor
+  dictation: { state: KState; url: string; segments: KSeg[]; namesShow?: string[]; namesAsk?: string[]; gaps?: string[]; fullN?: number }   // gaps/fullN: Units'teki dictation_bosluk / dictation_tam   // names*: Units'teki dictation_goster / dictation_sor
   shadowing: { state: KState; url: string; segments: KSeg[]; clips: string[]; speech?: boolean }   // speech: Units'teki shadowing_konusma (boş = açık)
-  drill: { state: KState; items: KDrillItem[] }
-  translate: { state: KState; items: KDrillItem[] }   // Drill tablosundaki cue_response maddeleri
+  drill: { state: KState; items: KDrillItem[]; choices?: KChoice[] }   // choices: Drill tablosundaki secmeli_items (hızlı tur)
+  translate: { state: KState; items: KDrillItem[]; distract?: string[] }   // distract: ceviri_sasirtma   // Drill tablosundaki cue_response maddeleri
   previewTags?: Partial<Record<'grammar' | 'listen' | 'dictation' | 'shadowing' | 'drill' | 'translate', string>>   // yalnızca öğretmen önizlemesinde
 }
 
@@ -217,12 +217,19 @@ function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
 // kapalı durak gerçek içeriğiyle, içeriği olmayan durak ÖRNEK içerikle açılır;
 // kartın başlığında etiket görünür. Çocukların ekranı değişmez.
 const SAMPLE_SEGS: KSeg[] = [
-  { start: 0, end: 2.5, text: 'Ömür: I have a cat.' },
-  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat." },
-  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?' },
-  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!" },
-  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?' },
-  { start: 12.5, end: 15, text: 'Öztuğ: Yes, it does.' },
+  { start: 0, end: 2.5, text: 'Ömür: I have a cat.', tr: 'Benim bir kedim var.' },
+  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat.", tr: 'Benim kedim yok.' },
+  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?', tr: 'Senin köpeğin var mı?' },
+  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!", tr: 'Hayır, yok. Benim bir arım var!' },
+  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?', tr: 'Onun bir evi var mı?' },
+  { start: 12.5, end: 15, text: 'Öztuğ: Yes, it does.', tr: 'Evet, var.' },
+]
+const SAMPLE_DICT: KSeg[] = [
+  { start: 0, end: 2, text: 'I have a cat.' },
+  { start: 2, end: 4, text: 'She has a bike.' },
+  { start: 4, end: 6, text: 'They have a ball.' },
+  { start: 6, end: 8, text: "I don't have a dog." },
+  { start: 8, end: 10, text: 'Does he have a cat?' },
 ]
 const SAMPLE_LINES: KSeg[] = [
   { start: 0, end: 2, text: 'I have a cat.' },
@@ -241,20 +248,23 @@ function withPreviewSamples(t: KidsTopic): KidsTopic {
   const out: KidsTopic = {
     ...t,
     grammar: pick('grammar', t.grammar, t.grammar.slots.length > 0, { state: 'ok', slots: [{ slot: 1, label: 'have / has', blocks: [
-      { type: 'HEADER', content: 'have / has' },
-      { type: 'TEXT', content: 'I have a cat.\nYou have a dog.\nShe has a bee.' },
-      { type: 'NOTE', content: 'he / she / it → has' },
+      { type: 'HEADER', content: '**~~have / has~~** — sahip olmak' },
+      { type: 'BLOCK', content: '**have mi, has mi?**\n👉 **I · you · we · they** → **have**\n👉 **he · she · it** → **has**\n---\n[[~~I have~~ a cat.]] → Benim bir kedim var.\n[[~~She has~~ a bike.]] → Onun bir bisikleti var.\n---\n**İpucu:** he, she, it gelirse → **has**.' },
+      { type: 'SORU', content: 'She ___ a bike.:has/have' },
+      { type: 'NOTE', content: '**Aferin!**\nArtık [[I have a cat.]] diyebiliyorsun.' },
     ] }] }),
     listen: pick('listen', t.listen, !!t.listen.url || t.listen.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_SEGS }),
     shadowing: pick('shadowing', t.shadowing, t.shadowing.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_LINES, clips: [] }),
-    dictation: pick('dictation', t.dictation, t.dictation.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_LINES }),
-    drill: pick('drill', t.drill, t.drill.items.length > 0, { state: 'ok', items: [
+    dictation: pick('dictation', t.dictation, t.dictation.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_DICT, gaps: ['have', 'has', "don't", 'does'], fullN: 2 }),
+    drill: pick('drill', t.drill, t.drill.items.length > 0 || (t.drill.choices?.length ?? 0) > 0, { state: 'ok', choices: parseKidsChoices('((dog)) I have a ___.:dog/cat/fish|It ___ a long tail.:has/have'), items: [
       di('Örnekteki gibi yaz', 'a dog', 'I have a dog.', 'I have a cat.'),
-      di('Örnekteki gibi yaz', 'a bee', 'I have a bee.', 'I have a cat.'),
+      di('Örnekteki gibi yaz', 'She', 'She has a cat.', 'I have a cat.'),
     ] }),
     translate: pick('translate', t.translate, t.translate.items.length > 0, { state: 'ok', items: [
-      di('Bunu İngilizce yaz', 'Benim bir kedim var.', 'I have a cat.'),
-      di('Bunu İngilizce yaz', 'Senin köpeğin var mı?', 'Do you have a dog?'),
+      { ...di('Bunu İngilizce yaz', 'Benim bir kedim var.', 'I have a cat.'), tip: 'I have / she has · Do / Does … have?' },
+      { ...di('Bunu İngilizce yaz', 'Senin köpeğin var mı?', 'Do you have a dog?'), tip: 'I have / she has · Do / Does … have?' },
+      { ...di('Bunu İngilizce yaz', 'Onun (kız) bisikleti yok.', "She doesn't have a bike.//She does not have a bike."), tip: 'I have / she has · Do / Does … have?' },
+      { ...di('Bunu İngilizce yaz', 'Onun (erkek) bir kedisi var mı?', 'Does he have a cat?'), tip: 'I have / she has · Do / Does … have?' },
     ] }),
   }
   out.previewTags = tags
@@ -982,18 +992,18 @@ const FOREST_CSS = `
 
 /* Ünite sayfası (Figma Make düzeni, orman arka planı) */
 .kf-unit{position:relative;min-height:100dvh;background:#2b5438}
-.kf-bg{position:fixed;inset:0;z-index:0;background:linear-gradient(rgba(37,85,63,.55),rgba(26,66,49,.82)),url(${MAP_IMG}) center 30%/cover}
+.kf-bg{position:fixed;inset:0;z-index:0;background:url(${MAP_IMG}) center 22%/cover}
 .kf-unit>header,.kf-unit>.kf-ubody{position:relative;z-index:1}
-.kf-uhead{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;min-height:180px;padding:22px 28px;background:linear-gradient(90deg,rgba(28,88,65,.92),rgba(88,132,80,.74)),url(${MAP_IMG}) center 12%/cover;box-shadow:0 6px 24px rgba(25,68,49,.25)}
+.kf-uhead{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;width:min(100% - 48px,1280px);margin:0 auto;padding:26px 0 4px}
 .kf-uback{display:grid;place-items:center;width:52px;height:52px;padding:0;border:1px solid rgba(255,255,255,.8);border-radius:50%;color:#1d4b3b;background:rgba(255,253,244,.94);box-shadow:0 8px 18px rgba(15,48,35,.2);cursor:pointer}
-.kf-utitle{color:#fff;text-shadow:0 2px 8px rgba(18,53,40,.38);min-width:0}
-.kf-utitle>small{color:#f3dda0;font-size:12px;font-weight:800;letter-spacing:.1em}
+.kf-utitle{color:#fff;text-shadow:0 2px 3px rgba(10,35,22,.75),0 0 14px rgba(10,35,22,.6);min-width:0}
+.kf-utitle>small{color:#ffe7a6;font-size:12px;font-weight:800;letter-spacing:.1em}
 .kf-utitle>div{display:flex;align-items:center;gap:13px}
 .kf-upet{display:grid;place-items:center;width:72px;height:72px;flex:none;border:3px solid rgba(255,255,255,.8);border-radius:22px;background:#fff9df}
 .kf-upet img{width:60px;height:60px}
 .kf-utitle h1{margin:0;font:600 clamp(32px,5vw,50px)/1 'Fredoka',sans-serif}
 .kf-utitle p{margin:4px 0 0;font-size:16px;font-weight:700}
-.kf-uprog{min-width:190px;padding:15px 17px;border:1px solid rgba(255,255,255,.78);border-radius:20px;color:#1d4b3b;background:rgba(255,253,244,.92);box-shadow:0 10px 25px rgba(18,54,38,.18)}
+.kf-uprog{min-width:190px;padding:15px 17px;border:1px solid rgba(255,255,255,.78);border-radius:20px;color:#1d4b3b;background:rgba(255,253,244,.95);box-shadow:0 10px 25px rgba(10,35,22,.3)}
 .kf-uprog>span{display:flex;align-items:baseline;justify-content:space-between}
 .kf-uprog strong{font-size:14px}.kf-uprog b{font:600 25px 'Fredoka',sans-serif}
 .kf-ubar{height:8px;margin-top:7px;overflow:hidden;border-radius:99px;background:#dce7d8}
@@ -1037,7 +1047,7 @@ const FOREST_CSS = `
 .kf-status.wait::after{content:"";position:absolute;left:34px;bottom:-11px;width:20px;height:20px;background:#fff;border-right:2px solid #edb84a;border-bottom:2px solid #edb84a;transform:rotate(45deg)}
 .kf-status.ok{border-color:#9fd3b0;background:#f3fbf5}
 @media (max-width:860px){
- .kf-uhead{grid-template-columns:auto 1fr;min-height:150px;padding:18px 22px}
+ .kf-uhead{grid-template-columns:auto 1fr;width:calc(100% - 28px);padding:18px 0 0}
  .kf-uprog{grid-column:1/-1;min-width:0;padding:10px 14px}
  .kf-upet{display:none!important}
  .kf-ubody{grid-template-columns:1fr;gap:20px;width:calc(100% - 28px)}
@@ -1046,7 +1056,7 @@ const FOREST_CSS = `
  .kf-scene .big{width:150px;height:150px;font-size:96px}
 }
 @media (max-width:520px){
- .kf-uhead{gap:12px;padding:16px 14px}
+ .kf-uhead{gap:12px;width:calc(100% - 20px);padding:14px 0 0}
  .kf-uback{width:46px;height:46px}
  .kf-utitle>small{font-size:9px}.kf-utitle h1{font-size:34px}.kf-utitle p{font-size:13px}
  .kf-ubody{width:calc(100% - 20px);padding-top:16px}
@@ -1079,7 +1089,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   const happy = happinessOf(counts.total)
   const vp = useViewport()
   const W = vp.w
-  const imgW = Math.min(1400, Math.max(W, 1000))   // dar ekranda ortadan kırpılır
+  const imgW = Math.max(W, 1000)   // dar ekranda ortadan kırpılır
   const off = (W - imgW) / 2
   const tileH = imgW * MAP_RATIO
   const k = Math.min(1.2, imgW / 1000)
@@ -1446,384 +1456,672 @@ function FinaleScreen({ theme, m, topic, grewTo, onNest, onClose }: { theme: KTh
 
 // ═══ Kart ekranları ═══════════════════════════════════════════════════════
 // ── Grammar: kurallar büyük kartlarda, tek tek ───────────────────────────────
-function KidsGrammar({ topic, deps, onBack, onDone }: { topic: KidsTopic; deps: KidsDeps; onBack: () => void; onDone: () => void }) {
-  const slots = topic.grammar.slots
-  const [si, setSi] = useState(0)
-  const [bi, setBi] = useState(0)
-  const [burst, setBurst] = useState(0)
-  const slot = slots[Math.min(si, slots.length - 1)]
-  const blocks = slot?.blocks ?? []
-  const block = blocks[Math.min(bi, blocks.length - 1)]
-  const last = bi >= blocks.length - 1
-  const lastSlot = si >= slots.length - 1
-  const color = CARD_META.grammar.bg
-  useEffect(() => { window.scrollTo(0, 0) }, [si, bi])
-  const renderLines = (text: string, size: number) => text.split('\n---\n').map((sec, i) => (
-    <div key={i} style={{ borderTop: i > 0 ? '2px dashed #E4E0EE' : 'none', paddingTop: i > 0 ? 12 : 0, marginTop: i > 0 ? 12 : 0 }}>
-      {sec.split('\n').map((line, li) => {
-        if (!line.trim()) return <div key={li} style={{ height: 8 }} />
-        const img = line.trim().match(/^\(\(([^\s()]+)\)\)$/)
-        if (img) return <img key={li} src={img[1]} alt="" style={{ width: '100%', aspectRatio: '3 / 2', objectFit: 'cover', borderRadius: 18, display: 'block', margin: '8px 0' }} />
-        return <p key={li} style={{ margin: '0 0 6px', fontSize: size, lineHeight: 1.55, fontWeight: 700 }}>{deps.renderInline(line)}</p>
+// ═══════════════════════════════════════════════════════════════════════════
+// DURAK EKRANLARI – yeni orman görünümü (Paket 2, 1 Aralık)
+// Mockup'taki onaylı düzen: arka planda NET orman (bant ve koyu katman yok),
+// üstte geri + durak adı + Haritaya dön + adım sayacı; geniş ekranda sabit
+// yükseklik (iki kart aynı boy, alt düğmeler kartın dibinde, yalnızca kartın
+// içi kayar); telefonda kartlar alt alta. Kırmızı yok: yanlış = turuncu.
+// ═══════════════════════════════════════════════════════════════════════════
+const KS_CSS = `
+.ks{position:relative;min-height:100dvh;color:#183a3a;font-family:'Nunito',system-ui,sans-serif}
+.ks-bg{position:fixed;inset:0;z-index:0;background:url(${MAP_IMG}) center 22%/cover}
+.ks>*:not(.ks-bg){position:relative;z-index:1}
+.ks-in{display:flex;flex-direction:column;min-height:100dvh;padding:20px 24px 24px}
+.ks-head{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px;width:min(100%,1260px);margin:0 auto 18px}
+.ks-head>div{min-width:0;color:#fff;text-shadow:0 2px 3px rgba(10,35,22,.75),0 0 14px rgba(10,35,22,.6)}
+.ks-head small{display:block;color:#ffe7a6;font-size:11px;font-weight:800;letter-spacing:.12em}
+.ks-head h1{margin:0;font:600 clamp(28px,3.6vw,40px)/1.05 'Fredoka',sans-serif}
+.ks-head p{margin:4px 0 0;font-size:14px;font-weight:800}
+.ks-tag{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:99px;background:rgba(255,253,244,.92);color:#8a5a0b;font-size:12px;font-weight:800;text-shadow:none;border:2px dashed #e8bf69}
+.ks-back{display:grid;place-items:center;width:52px;height:52px;padding:0;border:1px solid rgba(255,255,255,.85);border-radius:50%;color:#1d4b3b;background:rgba(255,253,244,.95);box-shadow:0 8px 18px rgba(15,48,35,.3);cursor:pointer}
+.ks-hr{display:flex;align-items:center;gap:8px}
+.ks-step{padding:9px 14px 7px;border:1px solid rgba(255,255,255,.8);border-radius:14px;color:#245e4a;background:rgba(255,253,244,.95);font:600 17px 'Fredoka',sans-serif;white-space:nowrap;box-shadow:0 7px 18px rgba(15,48,35,.25)}
+.ks-lay{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:24px;width:min(100%,1260px);margin:0 auto;flex:1;min-height:0}
+.ks-scene{position:relative;overflow:hidden;min-height:0;border:1px solid rgba(255,255,255,.7);border-radius:32px;background:linear-gradient(180deg,rgba(255,250,213,.38),transparent 35%),linear-gradient(155deg,#cfe8c5,#a9cf9c 58%,#83af72);box-shadow:0 18px 45px rgba(15,45,28,.3)}
+.ks-sun{position:absolute;top:50px;right:46px;width:100px;height:100px;border-radius:50%;background:rgba(255,240,166,.75);box-shadow:0 0 70px rgba(255,239,157,.9)}
+.ks-bush{position:absolute;z-index:1;bottom:-45px;width:290px;height:190px;border-radius:50%;background:#568d54;box-shadow:65px -30px 0 #6ca05f,125px 8px 0 #4d814c}
+.ks-bush.l{left:-135px}.ks-bush.r{right:-110px;transform:scaleX(-1)}
+.ks-pet{position:absolute;z-index:3;left:50%;top:42%;transform:translate(-50%,-50%);width:170px;height:170px;filter:drop-shadow(0 12px 8px rgba(45,66,38,.2))}
+.ks-pet img{width:100%;height:100%;object-fit:contain}
+.ks-cap{position:absolute;z-index:5;left:24px;right:24px;bottom:24px;padding:14px 17px;border:1px solid rgba(255,255,255,.78);border-radius:19px;color:#1d4b3b;background:rgba(255,253,244,.92)}
+.ks-cap small{display:block;color:#9d7837;font-size:10px;font-weight:800;letter-spacing:.11em}
+.ks-cap strong{display:block;margin-top:2px;font:600 20px/1.2 'Fredoka',sans-serif}
+.ks-work{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:24px 28px 20px;border:1px solid rgba(255,255,255,.7);border-radius:32px;background:rgba(255,255,250,.97);box-shadow:0 18px 45px rgba(15,45,28,.3)}
+.ks-body{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding-right:4px}
+.ks-foot{display:flex;align-items:center;gap:12px;padding-top:14px;margin-top:10px;border-top:1px solid #e6eee2}
+.ks-fb{flex:1;font-size:14px;font-weight:800;color:#69796f}
+.ks-fb.ok{color:#23784a}.ks-fb.no{color:#b3602a}
+.ks-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:0 20px;border:0;border-radius:15px;background:#245e4a;color:#fff;font:800 16px 'Nunito',sans-serif;box-shadow:0 8px 18px rgba(35,88,63,.22);cursor:pointer;margin-left:auto}
+.ks-btn:disabled{color:#88948c;background:#dce3dd;box-shadow:none;cursor:default}
+.ks-btn.fin{background:#2f8a55}
+.ks-sbtn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:0 16px;border:2px solid #d5e2cc;border-radius:15px;background:#fff;color:#245e4a;font:800 15px 'Nunito',sans-serif;cursor:pointer}
+.ks-sbtn:disabled{opacity:.4;cursor:default}
+.ks-ghost{min-height:50px;padding:0 16px;border:2px solid #e3d6f2;border-radius:15px;background:#fff;color:#6b3fa0;font:800 15px 'Nunito',sans-serif;cursor:pointer}
+.ks-intro{display:flex;align-items:center;gap:13px;padding-bottom:16px;border-bottom:1px solid #dce7d9}
+.ks-num{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:14px;color:#fff;background:#245e4a;font:600 20px 'Fredoka',sans-serif}
+.ks-intro small{color:#9b7536;font-size:10px;font-weight:800;letter-spacing:.12em}
+.ks-intro h2{margin:0;font:600 clamp(21px,2.2vw,28px)/1.15 'Fredoka',sans-serif}
+.ks-dots{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:45%}
+.ks-dots i{width:8px;height:8px;border-radius:50%;background:#d5e2cc}.ks-dots i.on{background:#edb84a}.ks-dots i.past{background:#245e4a}
+.ks-stars{margin-left:auto;padding:6px 12px 5px;border-radius:99px;background:#fff6d8;color:#8a6a1e;font-weight:800;font-size:14px;white-space:nowrap}
+.ks-dots2{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ks-dots2 i{width:8px;height:8px;border-radius:50%;background:#d5e2cc}.ks-dots2 i.on{background:#edb84a}.ks-dots2 i.past{background:#245e4a}
+.ks-say{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:1px solid #cfe0d1;border-radius:50%;background:#f3f9f1;color:#245e4a;cursor:pointer;vertical-align:middle}
+.ks-say.on{background:#245e4a;color:#fff}
+.ks-acc{color:#c0622f;font-weight:700}
+.ks-small{font-size:13px;color:#6b7c72;font-weight:700}
+/* Grammar */
+.ks-rrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin-top:16px}
+.ks-rgrp{display:flex;align-items:flex-start;gap:8px}
+.ks-slash{padding:9px 4px 0;color:#9aa99f;font:500 28px 'Fredoka',sans-serif}
+.ks-piece{display:flex;flex-direction:column;align-items:center;gap:4px}
+.ks-piece b{padding:11px 15px 9px;border-radius:13px;font:600 clamp(17px,1.7vw,22px) 'Fredoka',sans-serif;text-align:center;white-space:nowrap}
+.ks-piece span{color:#839189;font-size:11px;font-weight:800}
+.p-s b{color:#32634b;background:#dff0d8}.p-v b{color:#8b5e24;background:#fff0be}.p-o b{color:#476681;background:#dcecf4}.p-q b{color:#7463a8;background:#ece6fa}
+.ks-exs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px 18px;margin-top:16px}
+.ks-ex{display:flex;align-items:flex-start;gap:8px}
+.ks-ex>div{min-width:0}
+.ks-ex .en{font:500 19px/1.3 'Fredoka',sans-serif;color:#183a3a}
+.ks-ex .tr{font-size:13px;font-weight:700;color:#6b7c72;margin-top:1px}
+.ks-ex .an{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font:500 17px 'Fredoka',sans-serif;color:#23784a}
+.ks-seg{display:inline-flex;align-items:center;gap:6px}
+.ks-p{margin:12px 0 0;font-size:17px;font-weight:700;line-height:1.5}
+.ks-tip{display:flex;align-items:flex-start;gap:12px;margin-top:14px;padding:12px 14px;border-radius:16px;color:#5d684e;background:#f4f2db;font-size:15px;font-weight:700;line-height:1.45}
+.ks-tip>span{flex:none;margin-top:1px;padding:5px 9px 4px;border-radius:99px;color:#fff;background:#9b823e;font-size:10px;font-weight:800;letter-spacing:.05em}
+.ks-tip.warn{background:#fdeede;color:#7a4b2a}.ks-tip.warn>span{background:#d07a43}
+.ks-tip s{color:#a86a47}
+.ks-tip p{margin:0}.ks-tip p+p{margin-top:4px}
+.ks-q{margin-top:16px;padding-top:14px;border-top:1px dashed #dce7d9}
+.ks-q h3{margin:0;color:#687a70;font-size:12px;font-weight:800;letter-spacing:.06em}
+.ks-q p{margin:6px 0 0;font:500 24px 'Fredoka',sans-serif}
+.ks-q p b{color:#b58631}
+.ks-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:12px}
+.ks-opts button{min-height:52px;padding:10px 12px 8px;border:1px solid #ccdace;border-radius:13px;background:#fff;color:#183a3a;font:500 18px 'Fredoka',sans-serif;box-shadow:0 4px 10px rgba(49,79,53,.06);cursor:pointer}
+.ks-opts button.sel,.ks-big button.sel{border-color:#245e4a;background:#dcefd8;box-shadow:0 0 0 2px rgba(59,112,76,.13)}
+.ks-opts button.ok,.ks-big button.ok{border-color:#3f9a63;background:#e2f5e8;color:#1f6b42}
+.ks-opts button.no,.ks-big button.no{border-color:#f0a46c;background:#fff3e8;color:#9a4f1e;animation:ksshake .35s}
+@keyframes ksshake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.ks-hcard{margin-top:24px;padding:26px 24px;border-radius:24px;background:#eef6ea;border:2px solid #cfe3c7;text-align:center}
+.ks-hcard h2{margin:0;font:600 clamp(30px,3.4vw,42px)/1.1 'Fredoka',sans-serif;color:#245e4a}
+.ks-hcard p{margin:8px 0 0;color:#5c7166;font-weight:800;font-size:17px}
+.ks-ncard{margin-top:24px;padding:24px;border-radius:24px;background:#fff7d6;border:2px solid #f2d27a;color:#6b4a14;text-align:center}
+.ks-ncard>b{display:block;font-size:52px;line-height:1}.ks-ncard h2{margin:6px 0 0;font:600 28px 'Fredoka',sans-serif}.ks-ncard p{margin:8px 0 0;font-weight:700;font-size:17px;line-height:1.6}
+.ks-img{width:100%;max-height:260px;object-fit:cover;border-radius:18px;margin-top:12px;display:block}
+/* Sahne */
+.ks-stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:14px;width:min(100%,920px);margin:0 auto;padding:28px 24px 34px;overflow:hidden;border:1px solid rgba(255,255,255,.75);border-radius:34px;background:radial-gradient(circle at 50% 30%,rgba(255,244,182,.6),transparent 30%),rgba(248,250,235,.96);box-shadow:0 22px 60px rgba(15,45,28,.35);text-align:center}
+.ks-stage::before,.ks-stage::after{content:"";position:absolute;bottom:-70px;width:350px;height:170px;border-radius:50%;background:#8eb179;opacity:.55}
+.ks-stage::before{left:-110px;transform:rotate(15deg)}.ks-stage::after{right:-110px;transform:rotate(-15deg)}
+.ks-stage>*{position:relative;z-index:1}
+.ks-spic{position:relative;display:grid;place-items:center;width:250px;height:250px}
+.ks-spic .glow{position:absolute;inset:0;border:2px dashed rgba(78,126,78,.38);border-radius:50%;background:radial-gradient(circle,rgba(255,244,182,.75),transparent 62%)}
+.ks-spic img{position:relative;width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 15px 10px rgba(62,89,52,.2))}
+.ks-who{padding:6px 16px 5px;border-radius:99px;color:#fff;background:#245e4a;font-size:13px;font-weight:800;letter-spacing:.05em}
+.ks-en{margin:0;font:600 clamp(28px,4vw,48px)/1.1 'Fredoka',sans-serif;color:#183a3a;text-wrap:balance}
+.ks-tr{margin:-4px 0 0;color:#60736a;font-size:18px;font-weight:700}
+.ks-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:6px}
+.ks-btns .ks-btn{margin-left:0;box-shadow:0 0 0 5px rgba(237,184,74,.35),0 10px 20px rgba(20,60,40,.25)}
+.ks-ibtn{display:inline-grid;place-items:center;width:52px;height:52px;padding:0;border:2px solid #c8dbcb;border-radius:16px;background:#fff;color:#245e4a;font-size:24px;cursor:pointer}
+.ks-ibtn:disabled{opacity:.4;cursor:default}
+.ks-vid{position:relative;width:min(100%,640px);border-radius:22px;overflow:hidden;background:#000;border:4px solid #fff;box-shadow:0 14px 30px rgba(20,50,35,.28)}
+.ks-vid video{display:block;width:100%;max-height:52vh;background:#000}
+.ks-vph{display:grid;place-items:center;aspect-ratio:16/9;background:radial-gradient(circle at 50% 45%,#3b5a4c,#18261f);color:#d9e8dd;font-weight:800}
+.ks-vplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:74px;height:74px;border:0;border-radius:50%;background:rgba(255,253,244,.94);color:#245e4a;box-shadow:0 8px 20px rgba(0,0,0,.3);cursor:pointer}
+/* Shadowing / Dictation / Drill / Çeviri */
+.ks-player{display:flex;align-items:center;gap:14px;margin-top:16px;padding:12px 16px;border:1px solid #cfe0d1;border-radius:20px;background:#f1f8ef}
+.ks-pbtn{display:grid;place-items:center;flex:none;width:54px;height:54px;padding:0;border:0;border-radius:50%;background:#245e4a;color:#fff;box-shadow:0 6px 14px rgba(35,88,63,.25);cursor:pointer}
+.ks-wave{flex:1;display:flex;align-items:center;justify-content:center;gap:4px;height:44px}
+.ks-wave i{width:4px;border-radius:4px;background:#8fc1a3}
+.ks-player.on .ks-wave i{animation:kswv .9s ease-in-out infinite}
+@keyframes kswv{50%{transform:scaleY(.45)}}
+.ks-slow{min-height:40px;padding:0 14px;border:2px solid #cfe0d1;border-radius:99px;background:#fff;color:#245e4a;font:800 14px 'Nunito',sans-serif;white-space:nowrap;cursor:pointer}
+.ks-slow.on{background:#245e4a;border-color:#245e4a;color:#fff}
+.ks-shw{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 12px;margin:22px 0 4px;font:500 clamp(24px,2.6vw,34px)/1.25 'Fredoka',sans-serif;color:#183a3a;text-align:center}
+.ks-shw .ok{color:#23884f}.ks-shw .miss{color:#b4bdb7}
+.ks-micwrap{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:12px;text-align:center}
+.ks-mic{display:grid;place-items:center;width:86px;height:86px;padding:0;border:0;border-radius:50%;background:#e97855;color:#fff;box-shadow:0 0 0 7px rgba(233,120,85,.2),0 10px 20px rgba(150,60,30,.25);cursor:pointer}
+.ks-mic.on{background:#c95b3b;animation:kspulse 1.1s ease-in-out infinite}
+.ks-mic.sm{width:58px;height:58px;flex:none;box-shadow:0 0 0 5px rgba(233,120,85,.18)}
+@keyframes kspulse{50%{box-shadow:0 0 0 16px rgba(233,120,85,.12),0 10px 20px rgba(150,60,30,.25)}}
+.ks-micwrap h3{margin:0;font:600 21px 'Fredoka',sans-serif;color:#183a3a}
+.ks-micwrap h3.ok{color:#23784a}
+.ks-micwrap p{margin:0;color:#647a6e;font-size:14px;font-weight:700}
+.ks-heard{color:#45604f;font-weight:800;font-size:17px}
+.ks-orbwrap{display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:18px}
+.ks-orb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:128px;height:128px;padding:0;border:0;border-radius:50%;background:#245e4a;color:#fff;font:800 12px 'Nunito',sans-serif;box-shadow:0 0 0 8px #e3efe1,0 0 0 9px #b9d3bd,0 12px 24px rgba(30,70,50,.25);cursor:pointer}
+.ks-orb.on{animation:kspulse2 1s ease-in-out infinite}
+@keyframes kspulse2{50%{box-shadow:0 0 0 14px #e3efe1,0 0 0 15px #b9d3bd,0 12px 24px rgba(30,70,50,.25)}}
+.ks-lvup{margin-top:12px;padding:8px 12px;border-radius:12px;background:#fff7d6;color:#7a5a14;font-weight:800;font-size:14px;text-align:center}
+.ks-gapline{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:8px;margin:20px 0 6px;font:500 clamp(24px,2.6vw,32px)/1.4 'Fredoka',sans-serif;color:#183a3a}
+.ks-gap{display:inline-flex;flex-direction:column;align-items:center}
+.ks-gap input{padding:0 4px 2px;border:0;border-bottom:3px solid #9cc4a8;background:transparent;font:500 1em 'Fredoka',sans-serif;color:#245e4a;text-align:center;outline:none;border-radius:0}
+.ks-gap input::placeholder{color:#b7c9bc}
+.ks-gap input:focus{border-color:#245e4a}
+.ks-gap.no input{border-color:#f0a46c;color:#9a4f1e}.ks-gap.ok input{border-color:#3f9a63;color:#23784a}
+.ks-gap small{font:800 14px 'Nunito',sans-serif;letter-spacing:.25em;color:#b3602a}
+.ks-in1{width:100%;min-height:58px;padding:0 16px;border:3px solid #cfe0d1;border-radius:16px;background:#fff;font:500 22px 'Fredoka',sans-serif;color:#183a3a;outline:none}
+.ks-in1:focus{border-color:#245e4a}.ks-in1.no{border-color:#f0a46c}.ks-in1.ok{border-color:#3f9a63;background:#f2fbf4}
+.ks-inrow{display:flex;gap:10px;align-items:center}
+.ks-lbl{display:block;margin-top:16px;margin-bottom:6px;color:#55695e;font-size:13px;font-weight:800}
+.ks-hint{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font:500 20px 'Fredoka',sans-serif}
+.ks-hint .ok{color:#23884f}.ks-hint .h{color:#b3602a;letter-spacing:.12em}.ks-hint .m{color:#b4bdb7}
+.ks-box{margin-top:12px;padding:12px 14px;border-radius:16px;font-weight:800;line-height:1.45}
+.ks-box.no{background:#fff3e8;border:2px solid #f6c49c;color:#9a4f1e}
+.ks-box.ok{background:#e6f6ec;border:2px solid #a8dcb9;color:#1f6b42}
+.ks-box.ans{background:#fff7d6;border:2px solid #f2d27a;color:#6b4a14}
+.ks-box.info{background:#f1f6fb;border:2px solid #c9dcec;color:#2f4f6b}
+.ks-box.warn{background:#fef3c7;border:2px solid #fcd34d;color:#92400e;font-weight:700}
+.ks-box b{font:600 20px 'Fredoka',sans-serif}
+.ks-qcard{margin-top:16px;padding:18px 20px;border:1px solid #dce7d9;border-radius:20px;background:#fbfdf9}
+.ks-qcard small{color:#9b7536;font-size:11px;font-weight:800;letter-spacing:.08em}
+.ks-model{margin-top:8px;padding:8px 12px;border-radius:12px;background:#f1f6ee;color:#55695e;font-weight:700}
+.ks-model b{color:#183a3a}
+.ks-cue{margin-top:10px;font:600 clamp(24px,2.6vw,32px)/1.2 'Fredoka',sans-serif;color:#183a3a}
+.ks-cue b{color:#b58631}
+.ks-qpic{display:block;width:120px;height:120px;object-fit:contain;margin:10px auto 0}
+.ks-big{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:16px}
+.ks-big button{min-height:90px;padding:10px;border:2px solid #dce7d9;border-radius:20px;background:#fff;font:600 23px 'Fredoka',sans-serif;color:#183a3a;box-shadow:0 6px 14px rgba(49,79,53,.06);cursor:pointer}
+.ks-tog{display:inline-flex;gap:4px;margin-top:14px;padding:4px;border-radius:14px;background:#eef4ec}
+.ks-tog button{min-height:38px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:#55695e;font:800 14px 'Nunito',sans-serif;cursor:pointer}
+.ks-tog button[aria-pressed=true]{background:#fff;color:#245e4a;box-shadow:0 2px 6px rgba(30,60,40,.12)}
+.ks-line{display:flex;flex-wrap:wrap;gap:8px;min-height:64px;margin-top:16px;padding:12px;border-bottom:2px dashed #b9cdbd;border-radius:14px 14px 0 0;background:#f6faf4}
+.ks-line.empty::before{content:"Kelimelere dokunarak cümleyi kur.";color:#8a9a90;font-size:14px;font-weight:700;align-self:center}
+.ks-line.no{background:#fff3e8;border-color:#f0a46c}.ks-line.ok{background:#e6f6ec;border-color:#3f9a63}
+.ks-bank{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ks-blk{min-height:46px;padding:0 15px;border:1px solid #ccdace;border-radius:13px;background:#fff;color:#183a3a;font:500 19px 'Fredoka',sans-serif;box-shadow:0 4px 10px rgba(49,79,53,.07);cursor:pointer}
+.ks-blk.used{color:transparent;background:#eef3ec;border-style:dashed;box-shadow:none;pointer-events:none}
+.ks-line .ks-blk{background:#e9f4e6;border-color:#a9cfae}
+.ks-ttip{display:flex;align-items:center;gap:10px;margin-top:14px;padding:12px 14px;border-radius:16px;background:#e9f3e6;color:#3f5a48;font-size:14px;font-weight:700}
+.ks-ttip svg{flex:none}
+.ks-done{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:300px;height:100%;padding:10px;text-align:center}
+.ks-done>b{font-size:64px;line-height:1}.ks-done h2{margin:0;font:600 32px 'Fredoka',sans-serif;color:#245e4a}.ks-done p{margin:0;color:#55695e;font-weight:800;line-height:1.5}
+.ks-done .medal{color:#8a6a1e}
+.ks-names{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px;font-size:14px;font-weight:800;color:#55695e}
+.ks-names span{padding:3px 10px;border-radius:99px;border:2px dashed #cfe0d1;background:#fff;color:#245e4a}
+@media (min-width:861px){
+ .ks-in{height:100dvh;min-height:560px}
+ .ks-lay{flex:1;min-height:0}
+}
+@media (max-height:760px){.ks-spic{width:170px;height:170px}.ks-spic img{width:120px;height:120px}.ks-stage{padding:18px 20px 24px;gap:10px}}
+@media (max-width:860px){
+ .ks-in{padding:14px 14px 20px}
+ .ks-lay{grid-template-columns:1fr;gap:14px;flex:none}
+ .ks-scene{height:200px;flex:none}
+ .ks-sun{top:22px;right:24px;width:64px;height:64px}
+ .ks-pet{top:36%;width:110px;height:110px}
+ .ks-cap{left:14px;right:14px;bottom:14px;padding:10px 13px}.ks-cap strong{font-size:17px}
+ .ks-work{overflow:visible;padding:20px 18px}
+ .ks-body{overflow:visible;padding-right:0}
+ .ks-stage{padding:18px 14px 26px;border-radius:26px;gap:12px}
+ .ks-spic{width:190px;height:190px}.ks-spic img{width:140px;height:140px}
+ .ks-tr{font-size:16px}
+}
+@media (max-width:520px){
+ .ks-head{gap:10px;margin-bottom:12px}
+ .ks-back{width:46px;height:46px}
+ .ks-step{font-size:15px;padding:8px 11px 6px}
+ .ks-head p{display:none}
+ .ks-exs{grid-template-columns:1fr}
+ .ks-piece b{padding:9px 11px 7px}
+ .ks-q p{font-size:22px}
+ .ks-foot{flex-wrap:wrap}.ks-fb{flex:1 1 100%;order:-1}
+ .ks-fb:empty{display:none}
+ .ks-btns .ks-btn{flex:1 1 100%}
+ .ks-orb{width:110px;height:110px}
+}
+@media (prefers-reduced-motion: reduce){.ks-mic.on,.ks-orb.on,.ks-player.on .ks-wave i{animation:none}}
+`
+function KsStyle() { return <style>{KS_CSS}</style> }
+
+const KS_SPK = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>
+const ksMic = (s: number) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+const KS_STOP = <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg>
+const KS_WAVE = [16, 28, 20, 38, 26, 44, 30, 22, 40, 28, 18, 34, 24, 42, 20]
+const KS_BRAIN = <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M9.5 5.2a3.8 3.8 0 0 0-6 3.1v.5a4 4 0 0 0-1.2 6.8A4 4 0 0 0 6 21.4c1.6 0 3-.9 3.7-2.2V5.5m4.6-.3a3.8 3.8 0 0 1 6 3.1v.5a4 4 0 0 1 1.2 6.8 4 4 0 0 1-3.7 5.8c-1.6 0-3-.9-3.7-2.2V5.5" /></svg>
+
+// İşaretlerden arındır (ses için / karşılaştırma için)
+const ksPlain = (t: string) => t.replace(/\*\*|~~|\^|\[\[|\]\]/g, '').replace(/\*/g, '').trim()
+const ksNorm = (t: string) => t.toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z0-9'çğıöşü ]+/g, ' ').replace(/\s+/g, ' ').trim()
+const ksWord = (t: string) => t.toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z0-9'çğıöşü]+/g, '')
+function sayEn(text: string, rate = 0.9) {
+  try {
+    window.speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(ksPlain(text))
+    u.lang = 'en-US'; u.rate = rate
+    window.speechSynthesis.speak(u)
+  } catch { /* konuşma sentezi yoksa sessiz */ }
+}
+// Sabit karıştırma (her açılışta aynı sıra)
+function ksShuffle<T>(a: T[], seed: number): T[] {
+  const b = a.slice()
+  let r = (seed * 9301 + 7) % 233280
+  for (let i = b.length - 1; i > 0; i--) { r = (r * 9301 + 49297) % 233280; const j = Math.floor((r / 233280) * (i + 1)); [b[i], b[j]] = [b[j], b[i]] }
+  return b
+}
+// Satır içi biçim: **kalın**, ~~vurgu~~, ^küçük^ (çocuk ekranı için sade)
+function ksInline(text: string, key = 0): ReactNode[] {
+  const out: ReactNode[] = []
+  const re = /(\*\*.+?\*\*|~~.+?~~|\^.+?\^|\[\[.+?\]\])/g
+  let last = 0, m: RegExpExecArray | null, k = key
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    const t = m[0]
+    if (t.startsWith('**')) out.push(<strong key={k++}>{ksInline(t.slice(2, -2), k * 10)}</strong>)
+    else if (t.startsWith('~~')) out.push(<span key={k++} className="ks-acc">{t.slice(2, -2)}</span>)
+    else if (t.startsWith('^')) out.push(<span key={k++} className="ks-small">{t.slice(1, -1)}</span>)
+    else out.push(<span key={k++}>{ksInline(t.slice(2, -2), k * 10)}</span>)
+    last = m.index + t.length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+// 🔊 düğmesi
+function SayBtn({ text }: { text: string }) {
+  const [on, setOn] = useState(false)
+  return (
+    <button type="button" className={'ks-say' + (on ? ' on' : '')} aria-label={`Dinle: ${ksPlain(text)}`}
+      onClick={() => { sayEn(text); setOn(true); window.setTimeout(() => setOn(false), 1200) }}>{KS_SPK}</button>
+  )
+}
+// [[...]] parçalarının her birine 🔊 koyar; geri kalanı düz yazı
+function SayText({ text }: { text: string }) {
+  const parts = text.split(/(\[\[.+?\]\])/g).filter(p => p !== '')
+  if (!parts.some(p => p.startsWith('[['))) return <>{ksInline(text)}</>
+  return (
+    <>{parts.map((p, i) => p.startsWith('[[')
+      ? <span key={i} className="ks-seg"><SayBtn text={p.slice(2, -2)} /><span>{ksInline(p.slice(2, -2))}</span></span>
+      : <span key={i}>{ksInline(p)}</span>)}</>
+  )
+}
+
+// "soru:doğru/yanlış/yanlış" (ilk yazılan doğru). Başta ((resim)) olabilir.
+export interface KChoice { q: string; ans: string; opts: string[]; pic?: string }
+function parseChoiceLine(line: string): KChoice | null {
+  const x = line.trim()
+  const c = x.lastIndexOf(':')
+  if (c <= 0) return null
+  let q = x.slice(0, c).trim()
+  const opts = x.slice(c + 1).split('/').map(o => o.trim()).filter(Boolean)
+  if (!q || opts.length < 2) return null
+  let pic: string | undefined
+  const pm = q.match(/^\(\(([^()]+)\)\)\s*/)
+  if (pm) { pic = pm[1].trim(); q = q.slice(pm[0].length).trim() }
+  return { q, ans: opts[0], opts, pic }
+}
+export function parseKidsChoices(cell: string | undefined): KChoice[] {
+  return (cell ?? '').split(/\n|\|/).map(l => l.trim()).filter(l => l && l !== '|').map(parseChoiceLine).filter((c): c is KChoice => !!c)
+}
+const picSrc = (p: string) => (/^(https?:|\/)/.test(p) ? p : IMG(p))
+
+// ── Ortak çerçeve ──
+function KsShell({ topic, card, eyebrow, title, note, step, onBack, children }: {
+  topic: KidsTopic; card: KCard; eyebrow: string; title: string; note?: string; step: string; onBack: () => void; children: ReactNode
+}) {
+  return (
+    <div className="kd kf ks">
+      <KidsStyle />
+      <KsStyle />
+      <div className="ks-bg" aria-hidden="true" />
+      <div className="ks-in">
+        <header className="ks-head">
+          <button type="button" className="ks-back" onClick={onBack} aria-label="Üniteye dön">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+          </button>
+          <div>
+            <small>{eyebrow}</small>
+            <h1>{title}</h1>
+            {note && <p>{note}</p>}
+            {topic.previewTags?.[card] && <span className="ks-tag">{topic.previewTags[card]}</span>}
+          </div>
+          <span className="ks-hr"><HomeButton /><span className="ks-step">{step}</span></span>
+        </header>
+        {children}
+      </div>
+    </div>
+  )
+}
+function KsScene({ m, cap, label = 'BUGÜNÜN CÜMLESİ' }: { m: Mascot; cap: ReactNode; label?: string }) {
+  return (
+    <aside className="ks-scene" aria-hidden="true">
+      <span className="ks-sun" /><span className="ks-bush l" /><span className="ks-bush r" />
+      <div className="ks-pet"><img src={IMG(m.base)} alt="" /></div>
+      <div className="ks-cap"><small>{label}</small><strong>{cap}</strong></div>
+    </aside>
+  )
+}
+function KsDots({ n, i, done }: { n: number; i: number; done?: boolean }) {
+  if (n > 16) return <span className="ks-stars" style={{ background: '#eef4ec', color: '#245e4a' }}>{Math.min(i + 1, n)} / {n}</span>
+  return <span className="ks-dots" aria-hidden="true">{Array.from({ length: n }, (_, j) => <i key={j} className={j === i && !done ? 'on' : j < i || done ? 'past' : ''} />)}</span>
+}
+function KsDone({ title, lines, onAgain, onBack }: { title: string; lines: ReactNode[]; onAgain?: () => void; onBack: () => void }) {
+  return (
+    <div className="ks-done kd-pop">
+      <b>⭐</b><h2>{title}</h2>
+      {lines.map((l, i) => <p key={i}>{l}</p>)}
+      <div className="ks-btns">
+        {onAgain && <button type="button" className="ks-sbtn" onClick={onAgain}>↺ Tekrar oyna</button>}
+        <button type="button" className="ks-btn" onClick={onBack}>Üniteye dön ›</button>
+      </div>
+    </div>
+  )
+}
+// Kontrol sonrası geri bildirim kutusu kartın içinde görünür olsun
+function useShowFeedback(dep: unknown) {
+  useEffect(() => {
+    if (!dep) return
+    const t = window.setTimeout(() => {
+      const el = document.querySelector('.ks-body .ks-box.ok, .ks-body .ks-box.no, .ks-body .ks-opts .ok, .ks-body .ks-opts .no')
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }, 30)
+    return () => window.clearTimeout(t)
+  }, [dep])
+}
+const okText = (wrongFirst: boolean) => (wrongFirst ? 'Düzelttin! Doğru cümle bu.' : 'Harika! İlk denemede doğru, bir yıldız!')
+
+// ═══ GRAMMAR ═══════════════════════════════════════════════════════════════
+// Tablodaki biçim aynen okunur: HEADER (başlık slaydı), BLOCK (kural slaydı:
+// ilk kalın satır başlık; "👉 Kim → Fiil" satırları renkli kural parçaları;
+// [[…]] → Türkçe satırları 🔊'lü örnekler; "→ …" satırı bir önceki örneğin
+// cevabı; **İpucu:** / **Dikkat!** kutuları), NOTE (Aferin slaydı), SORU
+// (bir önceki slaydın mini sorusu: "soru:doğru/yanlış/yanlış").
+type GLine = { k: 'ex'; en: string; tr: string; ans: string[] } | { k: 'p'; text: string } | { k: 'img'; src: string }
+interface GBox { warn: boolean; lines: string[] }
+interface GSlide { kind: 'head' | 'rule' | 'note'; title: string; sub: string; rows: [string, string][]; lines: GLine[]; boxes: GBox[]; qs: KChoice[]; today: string }
+const stripMk = (t: string) => t.replace(/\*\*|~~/g, '').trim()
+function parseGrammarSlides(slots: KGrammarSlot[]): GSlide[] {
+  const out: GSlide[] = []
+  for (const sl of slots) {
+    for (const b of sl.blocks) {
+      const type = (b.type || '').trim().toUpperCase()
+      if (type === 'SORU') {
+        const qs = b.content.split('\n').map(l => l.trim()).filter(Boolean).map(parseChoiceLine).filter((c): c is KChoice => !!c)
+        if (out.length) out[out.length - 1].qs.push(...qs)
+        continue
+      }
+      const lines = b.content.split('\n').map(l => l.trim())
+      if (type === 'HEADER') {
+        const t = stripMk(lines.filter(Boolean).join(' '))
+        const [title, ...rest] = t.split(/\s+[—–-]\s+/)
+        out.push({ kind: 'head', title: title || t, sub: rest.join(' — '), rows: [], lines: [], boxes: [], qs: [], today: '' })
+        continue
+      }
+      const s: GSlide = { kind: type === 'NOTE' ? 'note' : 'rule', title: '', sub: '', rows: [], lines: [], boxes: [], qs: [], today: '' }
+      let first = true
+      let warn: GBox | null = null
+      for (const l of lines) {
+        if (!l || /^-{3,}$/.test(l)) { continue }
+        const tm = l.match(/^\*\*([^*]+)\*\*$/)
+        if (first && tm) { s.title = stripMk(tm[1]); first = false; continue }
+        first = false
+        if (l.startsWith('👉')) {
+          const body = l.replace(/^👉\s*/, '')
+          const ar = body.indexOf('→')
+          if (ar > 0) { s.rows.push([stripMk(body.slice(0, ar)), stripMk(body.slice(ar + 1))]); continue }
+        }
+        const tip = l.match(/^\*\*(İpucu|Ipucu|Not)\s*:?\*\*\s*:?\s*(.*)$/i)
+        if (tip) { warn = null; s.boxes.push({ warn: false, lines: [tip[2]] }); continue }
+        const dk = l.match(/^\*\*Dikkat!?\*\*\s*(.*)$/i)
+        if (dk) { warn = { warn: true, lines: dk[1] ? [dk[1]] : [] }; s.boxes.push(warn); continue }
+        if (warn && /[✗✓]/.test(l)) { warn.lines.push(l); continue }
+        const img = l.match(/^\(\(([^\s()]+)\)\)$/)
+        if (img) { s.lines.push({ k: 'img', src: img[1] }); continue }
+        if (l.startsWith('→')) {
+          const prev = s.lines[s.lines.length - 1]
+          if (prev && prev.k === 'ex') { prev.ans.push(l.replace(/^→\s*/, '')); continue }
+        }
+        if (l.includes('[[')) {
+          const ar = l.indexOf('→', l.lastIndexOf(']]'))
+          s.lines.push(ar > 0 ? { k: 'ex', en: l.slice(0, ar).trim(), tr: l.slice(ar + 1).trim(), ans: [] } : { k: 'ex', en: l, tr: '', ans: [] })
+          continue
+        }
+        if (s.kind === 'note' && !s.title) { s.title = stripMk(l); continue }
+        s.lines.push({ k: 'p', text: l })
+      }
+      const ex = s.lines.find(x => x.k === 'ex') as Extract<GLine, { k: 'ex' }> | undefined
+      const inNote = (s.lines.find(x => x.k === 'p') as Extract<GLine, { k: 'p' }> | undefined)?.text.match(/\[\[(.+?)\]\]/)
+      s.today = ex ? ksPlain((ex.en.match(/\[\[(.+?)\]\]/) ?? [, ex.en])[1] ?? ex.en) : inNote ? ksPlain(inNote[1]) : ''
+      if (!s.title) s.title = s.kind === 'note' ? 'Aferin!' : sl.label
+      out.push(s)
+    }
+  }
+  // Başlık slaydının "bugünün cümlesi": ilk örnek
+  const firstToday = out.find(x => x.today)?.today ?? ''
+  out.forEach(x => { if (!x.today) x.today = firstToday })
+  return out
+}
+// "👉 I · you → have" → renkli parçalar; "Do … have?" → Soru + Fiil
+function RulePieces({ rows }: { rows: [string, string][] }) {
+  if (!rows.length) return null
+  const piece = (w: string, c: string, l: string, k: string) => <span key={k} className={'ks-piece p-' + c}><b>{w}</b><span>{l}</span></span>
+  return (
+    <div className="ks-rrow">
+      {rows.map(([who, verb], i) => {
+        const q = verb.split('…').map(x => x.trim()).filter(Boolean)
+        const els = q.length >= 2
+          ? [piece(q[0], 'q', 'Soru', 'q'), piece(who, 's', 'Kim?', 's'), piece(q.slice(1).join(' '), 'v', 'Fiil', 'v')]
+          : [piece(who, 's', 'Kim?', 's'), piece(verb, 'v', 'Fiil', 'v')]
+        return <span key={i} className="ks-rgrp">{i > 0 && <span className="ks-slash" aria-hidden="true">/</span>}{els}</span>
       })}
     </div>
-  ))
+  )
+}
+function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
+  const slides = useMemo(() => parseGrammarSlides(topic.grammar.slots), [topic.grammar.slots])
+  const [gi, setGi] = useState(0)
+  const [qi, setQi] = useState(0)
+  const [sel, setSel] = useState('')
+  const [res, setRes] = useState<'' | 'ok' | 'no'>('')
+  const [burst, setBurst] = useState(0)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useShowFeedback(res)
+  const g = slides[Math.min(gi, slides.length - 1)]
+  useEffect(() => { bodyRef.current?.scrollTo(0, 0); window.scrollTo(0, 0) }, [gi])
+  if (!g) return null
+  const ruleNo = slides.slice(0, gi + 1).filter(x => x.kind === 'rule').length
+  const q = g.qs[qi]
+  const qOpen = !!q && !(res === 'ok' && qi >= g.qs.length - 1)
+  const last = gi >= slides.length - 1
+  const go = (d: number) => { setGi(i => Math.max(0, Math.min(slides.length - 1, i + d))); setQi(0); setSel(''); setRes('') }
+  function check() {
+    if (!q || !sel) return
+    if (sel === q.ans) { setRes('ok'); setBurst(Date.now()) } else setRes('no')
+  }
+  let main: ReactNode
+  if (g.kind === 'head') {
+    main = (
+      <>
+        <div className="ks-intro"><span className="ks-num">★</span><span><small>BU BÖLÜMDE</small><h2>Yeni kural</h2></span><KsDots n={slides.length} i={gi} /></div>
+        <div className="ks-hcard"><h2>{g.title}</h2>{g.sub && <p>{g.sub}</p>}</div>
+        {g.today && <div className="ks-exs"><div className="ks-ex"><SayBtn text={g.today} /><div className="en">{g.today}</div></div></div>}
+      </>
+    )
+  } else if (g.kind === 'note') {
+    main = (
+      <>
+        <div className="ks-intro"><span className="ks-num">✓</span><span><small>BÖLÜM SONU</small><h2>Tamamladın</h2></span><KsDots n={slides.length} i={gi} /></div>
+        <div className="ks-ncard"><b>⭐</b><h2>{g.title}</h2>{g.lines.map((l, i) => l.k === 'p' ? <p key={i}><SayText text={l.text} /></p> : l.k === 'ex' ? <p key={i}><SayText text={l.en} /></p> : null)}</div>
+      </>
+    )
+  } else {
+    main = (
+      <>
+        <div className="ks-intro"><span className="ks-num">{ruleNo}</span><span><small>KURALA BAK</small><h2>{g.title}</h2></span><KsDots n={slides.length} i={gi} /></div>
+        <RulePieces rows={g.rows} />
+        {g.lines.some(l => l.k === 'ex') && (
+          <div className="ks-exs">
+            {g.lines.filter(l => l.k === 'ex').map((l, i) => l.k === 'ex' && (
+              <div key={i} className="ks-ex">
+                <div>
+                  <div className="en"><SayText text={l.en} /></div>
+                  {l.tr && <div className="tr">{ksInline(l.tr)}</div>}
+                  {l.ans.length > 0 && <div className="an">{l.ans.map((a, j) => <span key={j}><SayText text={a} /></span>)}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {g.lines.filter(l => l.k !== 'ex').map((l, i) => l.k === 'img' ? <img key={i} className="ks-img" src={l.src} alt="" /> : l.k === 'p' ? <p key={i} className="ks-p">{ksInline(l.text)}</p> : null)}
+        {g.boxes.map((b, i) => (
+          <div key={i} className={'ks-tip' + (b.warn ? ' warn' : '')}>
+            <span>{b.warn ? 'DİKKAT' : 'İPUCU'}</span>
+            <div>{b.lines.map((l, j) => /✗/.test(l) ? <p key={j}><s>{ksPlain(l.replace(/✗/g, ''))}</s> ✗</p> : <p key={j}><SayText text={l} /></p>)}</div>
+          </div>
+        ))}
+        {q && (
+          <div className="ks-q">
+            <h3>BOŞLUĞU TAMAMLA{g.qs.length > 1 ? ` · ${qi + 1} / ${g.qs.length}` : ''}</h3>
+            <p>{q.q.split('___').map((p, i, a) => <span key={i}>{p}{i < a.length - 1 && <b>{res === 'ok' ? q.ans : '___'}</b>}</span>)}</p>
+            <div className="ks-opts">
+              {ksShuffle(q.opts, gi * 7 + qi).map(o => (
+                <button type="button" key={o} className={res === 'ok' && o === q.ans ? 'ok' : res === 'no' && o === sel ? 'no' : o === sel ? 'sel' : ''}
+                  onClick={() => { if (res !== 'ok') { setSel(o); setRes('') } }}>{o}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
+  const fb = res === 'ok' ? <span className="ks-fb ok">Harika! Doğru.</span> : res === 'no' ? <span className="ks-fb no">Neredeyse! Bir daha dene.</span> : <span className="ks-fb" />
+  let primary: ReactNode
+  if (q && res === 'ok' && qi < g.qs.length - 1) primary = <button type="button" className="ks-btn" onClick={() => { setQi(i => i + 1); setSel(''); setRes('') }}>Sıradaki soru ›</button>
+  else if (qOpen) primary = <button type="button" className="ks-btn" disabled={!sel || res === 'no'} onClick={check}>Kontrol et ›</button>
+  else if (last) primary = <button type="button" className="ks-btn fin" onClick={() => { setBurst(Date.now()); onDone(); window.setTimeout(onBack, 900) }}>Bitti!</button>
+  else primary = <button type="button" className="ks-btn" onClick={() => go(1)}>İleri ›</button>
   return (
-    <Frame topic={topic} card="grammar" onBack={onBack} sub={blocks.length > 1 ? <Dots total={blocks.length} current={bi} done={false} color={color} /> : undefined}>
-      {slots.length > 1 && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {slots.map((s, i) => (
-            <button key={s.slot} className="kd-tap" onClick={() => { setSi(i); setBi(0) }} style={{ minHeight: 44, padding: '0 16px', borderRadius: 999, fontWeight: 800, fontSize: 16, background: i === si ? color : '#FFFFFF', color: i === si ? '#FFFFFF' : '#3B3650', border: `2px solid ${color}44` }}>{s.label}</button>
-          ))}
-        </div>
-      )}
-      {block && (
-        <div key={`${si}-${bi}`} className="kd-pop" style={
-          block.type === 'HEADER' ? { padding: '22px 20px', borderRadius: 26, background: '#EEF2FF', border: `3px solid ${color}`, color: '#1E1B4B' }
-          : block.type === 'NOTE' ? { padding: '18px 20px', borderRadius: 24, background: '#FEF9C3', border: '2px solid #FDE047', color: '#713F12' }
-          : { padding: '20px', borderRadius: 26, background: '#FFFFFF', border: `3px solid ${color}22` }}>
-          {block.type === 'HEADER'
-            ? <div className="kd-h" style={{ fontSize: 28, lineHeight: 1.2 }}>{block.content.split('\n').map((l, i) => <div key={i}>{deps.renderInline(l)}</div>)}</div>
-            : renderLines(block.content, block.type === 'NOTE' ? 17 : 20)}
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: 10 }}>
-        <button className="kd-soft kd-tap" disabled={bi === 0} onClick={() => setBi(b => Math.max(0, b - 1))} style={{ border: `2px solid ${color}44`, color: '#3B3650', opacity: bi === 0 ? .45 : 1, flex: '0 0 auto' }}>← Geri</button>
-        {last && lastSlot
-          ? <button className="kd-big kd-tap" style={{ background: '#16A34A', flex: 1 }} onClick={() => { setBurst(Date.now()); onDone(); window.setTimeout(onBack, 900) }}>Bitti!</button>
-          : last
-            ? <button className="kd-big kd-tap" style={{ background: color, flex: 1 }} onClick={() => { setSi(i => i + 1); setBi(0) }}>Sonraki bölüm →</button>
-            : <button className="kd-big kd-tap" style={{ background: color, flex: 1 }} onClick={() => setBi(b => b + 1)}>İleri →</button>}
+    <KsShell topic={topic} card="grammar" eyebrow="KURALI KEŞFET" title="Grammar" note="Kuralı öğren, sonra küçük soruyu çöz." step={step} onBack={onBack}>
+      <div className="ks-lay">
+        <KsScene m={m} cap={g.today || topic.title} />
+        <section className="ks-work">
+          <div className="ks-body" ref={bodyRef}>{main}</div>
+          <div className="ks-foot">
+            <button type="button" className="ks-sbtn" disabled={gi === 0} onClick={() => go(-1)}>‹ Geri</button>
+            {fb}{primary}
+          </div>
+        </section>
       </div>
       <Confetti burst={burst} />
-    </Frame>
+    </KsShell>
   )
 }
 
-// ── Dinle: video ya da ses, altında büyük altyazı ───────────────────────────
-function KidsListen({ topic, onBack, onDone }: { topic: KidsTopic; onBack: () => void; onDone: () => void }) {
+// ═══ SAHNE ═════════════════════════════════════════════════════════════════
+// Varsayılan: CÜMLE GÖRSELLERİ (büyük kart; konuşan, İngilizce büyük, Türkçesi
+// küçük). Üniteye video verilmişse VİDEO MODU: cümle cümle oynar ve durur.
+function KidsListen({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
   const { url, segments } = topic.listen
   const isVideo = /\.(mp4|mov|webm|m4v)(\?|$)/i.test(url)
-  const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null)
-  const [t, setT] = useState(0)
-  const [dur, setDur] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const counted = useRef(false)
-  const [ended, setEnded] = useState(false)
-  const [burst, setBurst] = useState(0)
-  const color = CARD_META.listen.bg
-  const cur = segments.find(s => t >= s.start && t < s.end + 0.15)
-  const common = {
-    ref: mediaRef, src: url || undefined, preload: 'metadata' as const,
-    onTimeUpdate: () => setT(mediaRef.current?.currentTime ?? 0),
-    onLoadedMetadata: () => setDur(mediaRef.current?.duration ?? 0),
-    onPlay: () => { setPlaying(true); if (!counted.current) { counted.current = true; activityStat('audio', st => bump(st, 'plays')) } },
-    onPause: () => setPlaying(false),
-    onEnded: () => { setPlaying(false); if (!ended) { setEnded(true); setBurst(Date.now()); onDone() } },
-  }
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
-  return (
-    <Frame topic={topic} card="listen" onBack={onBack}>
-      {!url && topic.previewTags?.listen ? (
-        <div style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 24, background: '#1E1B2E', border: `4px solid ${color}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontWeight: 800, fontSize: 18, textAlign: 'center', padding: 16 }}>
-          Sahne videosu buraya gelecek
-        </div>
-      ) : isVideo ? (
-        <video {...common} controls playsInline style={{ width: '100%', borderRadius: 24, background: '#000', display: 'block', border: `4px solid ${color}` }} />
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, padding: '26px 20px', borderRadius: 28, background: '#FFFFFF', border: `3px solid ${color}33` }}>
-          <audio {...common} />
-          <PlayButton big playing={playing} color={color} label="Dinle" onClick={() => { const a = mediaRef.current; if (!a) return; if (a.paused) void a.play().catch(() => undefined); else a.pause() }} />
-          <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontWeight: 800, fontSize: 14, color: '#5B5670', minWidth: 40 }}>{fmt(t)}</span>
-            <input type="range" min={0} max={dur || 0} step={0.1} value={Math.min(t, dur || 0)} aria-label="Konum"
-              onChange={e => { const a = mediaRef.current; if (a) { a.currentTime = Number(e.target.value); setT(a.currentTime) } }}
-              style={{ flex: 1, accentColor: color, height: 28 }} />
-            <span style={{ fontWeight: 800, fontSize: 14, color: '#5B5670', minWidth: 40, textAlign: 'right' }}>{fmt(dur)}</span>
-          </div>
-        </div>
-      )}
-      {segments.length > 0 && (
-        <div style={{ minHeight: 96, padding: '18px 20px', borderRadius: 24, background: '#FFFFFF', border: `3px solid ${cur ? color : '#E4E0EE'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-          <span className="kd-h" style={{ fontSize: 26, lineHeight: 1.25, color: cur ? '#1E1B2E' : '#9A94AE' }}>{cur ? cur.text : '♪'}</span>
-        </div>
-      )}
-      {ended && (
-        <div className="kd-pop" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '20px', borderRadius: 26, background: '#FFFFFF', textAlign: 'center' }}>
-          <StarIcon size={64} className="kd-star" />
-          <div className="kd-h" style={{ fontSize: 28, color }}>Sonuna kadar dinledin!</div>
-          <button className="kd-big kd-tap" style={{ background: color }} onClick={onBack}>Haritaya dön</button>
-        </div>
-      )}
-      <Confetti burst={burst} />
-    </Frame>
-  )
-}
-
-// ── Dictation: cümleyi dinle, yaz; yanlışta ipucu, kırmızı yok ─────────────
-function KidsDictation({ topic, deps, onBack, onDone }: { topic: KidsTopic; deps: KidsDeps; onBack: () => void; onDone: () => void }) {
-  const segs = topic.dictation.segments
-  const url = topic.dictation.url
+  const lines = segments.map(s => {
+    const mm = s.text.match(/^([^:]{1,24}):\s+(.+)$/)
+    return { who: mm ? mm[1].trim() : '', en: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', start: s.start, end: s.end }
+  })
   const audio = useKidsAudio()
-  const color = CARD_META.dictation.bg
-  const fresh = () => ({ i: 0, typed: '', status: 'idle' as 'idle' | 'ok' | 'wrong', tried: false, wrongFirst: false, revealed: false, stars: 0, firstOk: 0, done: false, shake: 0 })
-  const [st, setSt] = useState(fresh)
-  const [slow, setSlow] = useState(false)
+  const vref = useRef<HTMLVideoElement>(null)
+  const raf = useRef(0)
+  const counted = useRef(false)
+  const [i, setI] = useState(0)
+  const [fin, setFin] = useState(false)
+  const [vplaying, setVplaying] = useState(false)
   const [burst, setBurst] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const seg = segs[Math.min(st.i, segs.length - 1)]
-  const playCur = (idx = st.i) => { const s = segs[idx]; if (s) void audio.play(url, s.start, s.end, slow ? 0.75 : 1) }
-  const ok = st.status === 'ok'
-  // Dictation kontrolü (dictationCheck): hizalama, kısaltma notu, sayılar, isimler beklenmez
-  const nameSet = useMemo(() => buildNameSet(segs.map(s => s.text), { show: topic.dictation.namesShow, ask: topic.dictation.namesAsk }), [segs, topic.dictation.namesShow, topic.dictation.namesAsk])
-  const names = seg ? namesInSentence(seg.text, nameSet) : []
-  const res = useMemo(() => (st.status !== 'idle' && seg ? checkDictation(seg.text, st.typed, nameSet) : null), [st.status, seg, st.typed, nameSet])
-  const hint = st.status === 'wrong' && res ? res : null
-
-  function check() {
-    if (!seg || ok || !st.typed.trim()) return
-    const r = checkDictation(seg.text, st.typed, nameSet)
-    if (!st.tried) {
-      activityStat('dictation', s => { bump(s, 'written'); if (r.allOk) bump(s, 'first') })
-      if (!r.allOk) activityMiss('dictation', seg.text, st.typed)
-    } else if (r.allOk && st.wrongFirst) {
-      activityStat('dictation', s => bump(s, 'hinted'))
-    }
-    if (r.allOk && !st.tried) setBurst(Date.now())
-    setSt(p => ({ ...p, status: r.allOk ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !r.allOk), firstOk: p.firstOk + (r.allOk && !p.tried ? 1 : 0), stars: p.stars + (r.allOk && !p.tried ? 1 : 0), shake: r.allOk ? p.shake : p.shake + 1 }))
+  useEffect(() => () => { cancelAnimationFrame(raf.current); try { window.speechSynthesis.cancel() } catch { /* yok */ } }, [])
+  const stat = () => { if (!counted.current) { counted.current = true; activityStat('audio', st => bump(st, 'plays')) } }
+  function playAt(k: number) {
+    const L = lines[k]
+    if (!L) return
+    stat()
+    if (isVideo) {
+      const v = vref.current
+      if (!v) return
+      cancelAnimationFrame(raf.current)
+      v.currentTime = L.start
+      void v.play().catch(() => undefined)
+      const tick = () => { if (v.paused) return; if (v.currentTime >= L.end - 0.03) { v.pause(); return } raf.current = requestAnimationFrame(tick) }
+      raf.current = requestAnimationFrame(tick)
+    } else if (url) void audio.play(url, L.start, L.end)
+    else sayEn(L.en, 0.85)
   }
-  function next() {
-    audio.stop()
-    if (st.i + 1 >= segs.length) { setSt(p => ({ ...p, done: true, status: 'idle' })); setBurst(Date.now()); onDone(); return }
-    const ni = st.i + 1
-    setSt(p => ({ ...p, i: ni, typed: '', status: 'idle', tried: false, wrongFirst: false, revealed: false }))
-    playCur(ni)
-    window.setTimeout(() => inputRef.current?.focus(), 50)
+  function stopAll() { audio.stop(); cancelAnimationFrame(raf.current); vref.current?.pause(); try { window.speechSynthesis.cancel() } catch { /* yok */ } }
+  function goTo(k: number) { setI(k); playAt(k) }
+  function finish() { stopAll(); setFin(true); setBurst(Date.now()); onDone() }
+  const L = lines[i]
+  const dots = <span className="ks-dots2" style={{ justifyContent: 'center', marginTop: 0 }} aria-hidden="true">{lines.map((_, j) => <i key={j} className={j === i && !fin ? 'on' : j < i || fin ? 'past' : ''} />)}</span>
+  // Altyazısı olmayan video: baştan sona oynar, sonunda biter
+  if (!lines.length) {
+    return (
+      <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title} step={step} onBack={() => { stopAll(); onBack() }}>
+        <section className="ks-stage">
+          {url
+            ? <div className="ks-vid">{isVideo ? <video src={url} controls playsInline onPlay={stat} onEnded={finish} /> : <audio src={url} controls onPlay={stat} onEnded={finish} style={{ width: '100%' }} />}</div>
+            : <div className="ks-vid"><div className="ks-vph">Sahne buraya gelecek</div></div>}
+          {fin && <KsDone title="Sonuna kadar izledin!" lines={[]} onBack={onBack} />}
+        </section>
+        <Confetti burst={burst} />
+      </KsShell>
+    )
   }
-  const canCheck = ok || !!st.typed.trim()
   return (
-    <Frame topic={topic} card="dictation" onBack={() => { audio.stop(); onBack() }} right={<StarCounter n={st.stars} />}
-      sub={!st.done ? <Dots total={segs.length} current={st.i} done={ok} color={color} /> : undefined}>
-      {st.done ? (
-        <DoneBox title="Süpersin!" line={`İlk denemede ${st.firstOk} / ${segs.length} doğru`} color={color} onAgain={() => { setSt(fresh()); }} onBack={onBack} backLabel="Haritaya dön" />
-      ) : (
-        <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: 18, borderRadius: 26, background: '#FFFFFF', border: `3px solid ${color}33` }}>
-            <PlayButton big playing={audio.playing} color={color} label="Cümleyi dinle" onClick={() => (audio.playing ? audio.stop() : playCur())} />
-            <div style={{ flex: 1 }}>
-              <div className="kd-h" style={{ fontSize: 24 }}>Dinle ve yaz</div>
-              <button className="kd-tap" onClick={() => setSlow(s => !s)} aria-pressed={slow} style={{ marginTop: 6, minHeight: 40, padding: '0 14px', borderRadius: 999, background: slow ? color : '#FFFFFF', color: slow ? '#FFFFFF' : '#3B3650', border: `2px solid ${color}55`, fontWeight: 800, fontSize: 15 }}>🐢 Yavaş</button>
-            </div>
+    <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title} step={fin ? `${lines.length} / ${lines.length}` : `${i + 1} / ${lines.length}`} onBack={() => { stopAll(); onBack() }}>
+      <section className="ks-stage">
+        {isVideo && (
+          <div className="ks-vid">
+            <video ref={vref} src={url} playsInline preload="metadata" onPlay={() => setVplaying(true)} onPause={() => setVplaying(false)} />
+            {!vplaying && !fin && <button type="button" className="ks-vplay" onClick={() => playAt(i)} aria-label="Bu cümleyi oynat"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5Z" /></svg></button>}
           </div>
-          {names.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 16, fontWeight: 800, color: '#3B3650' }}>
-              İsimler:
-              {names.map(n => <span key={n} className="kd-chip" style={{ background: '#FFFFFF', color: '#3B3650', border: `2px dashed ${color}55` }}>{n}</span>)}
-              <span style={{ fontSize: 14, fontWeight: 700, color: '#6B6680' }}>(bunları yazmasan da olur)</span>
+        )}
+        {dots}
+        {fin ? (
+          <KsDone title="Sonuna kadar izledin!" lines={[]} onAgain={() => { setFin(false); goTo(0) }} onBack={onBack} />
+        ) : L && (
+          <>
+            {!isVideo && <div className="ks-spic"><span className="glow" /><img src={IMG(m.base)} alt="" /></div>}
+            {L.who && <span className="ks-who">{L.who.toLocaleUpperCase('tr')}</span>}
+            <h2 className="ks-en">{L.en}</h2>
+            {L.tr && <p className="ks-tr">{L.tr}</p>}
+            <div className="ks-btns">
+              {isVideo
+                ? <>
+                  <button type="button" className="ks-sbtn" disabled={i === 0} onClick={() => goTo(i - 1)}>‹ Önceki</button>
+                  <button type="button" className="ks-sbtn" onClick={() => playAt(i)}>↻ Tekrar dinle</button>
+                </>
+                : <>
+                  <button type="button" className="ks-ibtn" disabled={i === 0} onClick={() => goTo(i - 1)} aria-label="Önceki cümle">‹</button>
+                  <button type="button" className="ks-sbtn" onClick={() => playAt(i)}>{KS_SPK} Dinle</button>
+                </>}
+              <button type="button" className="ks-btn" onClick={() => (i < lines.length - 1 ? goTo(i + 1) : finish())}>{i < lines.length - 1 ? 'Devam et ›' : 'Bitir ›'}</button>
             </div>
-          )}
-          <label htmlFor="kd-dict" style={{ fontSize: 16, fontWeight: 800, color: '#3B3650', marginBottom: -8 }}>Cevabın</label>
-          <input id="kd-dict" ref={inputRef} key={`${st.i}-${st.shake}`} className={'kd-input' + (st.status === 'wrong' ? ' kd-shake' : '')} value={st.typed} readOnly={ok} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="Buraya yaz…"
-            onChange={e => { const v = e.target.value; setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
-            style={{ border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : `3px solid ${color}44`, background: ok ? '#F0FDF4' : '#FFFFFF' }} />
-          {ok && <OkBox wrongFirst={st.wrongFirst} />}
-          {ok && res && res.notes.map((nt, k) => (
-            <div key={k} style={{ padding: '10px 14px', borderRadius: 16, background: '#F5F3FF', border: '2px solid #DDD6FE', fontSize: 16, fontWeight: 800, color: '#5B21B6' }}>💡 {dictNoteText(nt)}</div>
-          ))}
-          {hint && (
-            <div style={{ padding: '14px 16px', borderRadius: 20, background: '#FFF7ED', border: '2px solid #FDBA74' }}>
-              <div className="kd-h" style={{ fontSize: 22, color: '#9A3412' }}>Neredeyse! Bir daha dene</div>
-              {hint.hintParts.some(p => p.kind === 'hint') && <HintRow parts={hint.hintParts} />}
-              {hint.extras.length > 0 && <div style={{ marginTop: 6, fontSize: 17, fontWeight: 800, color: '#9A3412' }}>Fazladan kelime var: {hint.extras.join(', ')}</div>}
-            </div>
-          )}
-          {st.revealed && !ok && seg && (
-            <div style={{ padding: '12px 16px', borderRadius: 18, background: '#FEF9C3', border: '2px solid #FDE047', fontSize: 18, fontWeight: 800, color: '#713F12' }}>Cevap: {seg.text} <span style={{ fontWeight: 700 }}>— şimdi sen yaz</span></div>
-          )}
-          <button className="kd-big kd-tap" disabled={!canCheck} style={{ background: ok ? '#16A34A' : color }} onClick={() => (ok ? next() : check())}>{ok ? (st.i + 1 >= segs.length ? 'Bitir' : 'Sonraki') : 'Kontrol et'}</button>
-          {!ok && st.wrongFirst && !st.revealed && (
-            <button className="kd-soft kd-tap" style={{ border: '2px solid #E9D5FF', color: '#6B21A8' }} onClick={() => setSt(p => ({ ...p, revealed: true }))}>Cevabı göster</button>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </section>
       <Confetti burst={burst} />
-    </Frame>
+    </KsShell>
   )
 }
 
-function OkBox({ wrongFirst }: { wrongFirst: boolean }) {
-  return (
-    <div className="kd-pop" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', borderRadius: 20, background: '#DCFCE7', border: '2px solid #86EFAC' }}>
-      <StarIcon size={44} className="kd-star" />
-      <div>
-        <div className="kd-h" style={{ fontSize: 26, color: '#166534' }}>{wrongFirst ? 'Düzelttin!' : 'Harika!'}</div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: '#166534' }}>{wrongFirst ? 'Doğru cümle bu.' : 'İlk denemede doğru, bir yıldız!'}</div>
-      </div>
-    </div>
-  )
-}
-
-// ── Drill: Drill tablosundaki cevabı belli maddeler, oyun gibi ──────────────
-// Tekrar takvimi (A1/A2'deki aralıklı tekrar) burada yok: her girişte bir tur.
-// Çeviri kartı da bu ekranı kullanır (card = 'translate'; maddeler cue_response)
-function KidsDrill({ topic, deps, onBack, onDone, card = 'drill' }: { topic: KidsTopic; deps: KidsDeps; onBack: () => void; onDone: () => void; card?: 'drill' | 'translate' }) {
-  const items = topic[card].items
-  const color = CARD_META[card].bg
-  // Drill'in renkleri aynen; Çeviri kendi turuncu tonunda
-  const tone = card === 'drill' ? { line: '#FBCFE8', ink: '#9D174D', soft: '#FDF2F8' } : { line: '#FED7AA', ink: '#9A3412', soft: '#FFF7ED' }
-  const fresh = () => ({ i: 0, typed: '', status: 'idle' as 'idle' | 'ok' | 'wrong', tried: false, wrongFirst: false, revealed: false, stars: 0, firstOk: 0, done: false, shake: 0 })
-  const [st, setSt] = useState(fresh)
-  const [burst, setBurst] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const q = items[Math.min(st.i, items.length - 1)]
-  const ok = st.status === 'ok'
-  const hint = st.status === 'wrong' && q ? deps.answerHint(q.expected, st.typed) : null
-  // Mikrofon (P39): Drill tablosundaki "konusma" sütunu açıksa. Söylenen cümle
-  // kutuya yazılır; çocuk "Kontrol et"e basar ya da kutuda düzeltir. Ses saklanmaz.
-  const [canSpeak] = useState(() => speechSupported())
-  const speechOn = canSpeak && !!q?.speech
-  const ds = useDrillSpeech(t => setSt(p => (p.status === 'ok' ? p : { ...p, typed: t, status: 'idle' })))
-
-  function check() {
-    if (!q || ok || !st.typed.trim()) return
-    const r = deps.answerHint(q.expected, st.typed)
-    // Konuşma cevapları: yalnızca mikrofonla verilen cevaplar (öğretmen önizlemesi yazılmaz)
-    if (speechOn && ds.heard) {
-      activitySpeech({
-        question_id: `${topic.id}|${card}|${st.i + 1}`,
-        question_text: `${card === 'drill' ? 'Drill' : 'Çeviri'}: ${q.cue}`,
-        question_type: 'fixed',
-        raw_text: ds.heard,
-        confirmed_text: st.typed.trim(),
-        input_mode: 'voice',
-        result: r.allOk ? 'correct' : 'wrong',
-      })
-    }
-    if (!st.tried) {
-      activityStat(card, s => {
-        const ids: string[] = Array.isArray(s.topics) ? s.topics : (s.topics = [])
-        if (q.topicId && !ids.includes(q.topicId) && ids.length < 200) ids.push(q.topicId)
-        bump(s, r.allOk ? 'ok' : 'hard')
-        if (!r.allOk && q.topicId) {
-          const h = s.hard_topics && typeof s.hard_topics === 'object' ? s.hard_topics : (s.hard_topics = {})
-          const e = h[q.topicId] || (h[q.topicId] = { label: q.topicLabel || q.topicId, n: 0 })
-          e.n = (Number(e.n) || 0) + 1
-        }
-      })
-      if (r.allOk) setBurst(Date.now())
-    }
-    setSt(p => ({ ...p, status: r.allOk ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !r.allOk), firstOk: p.firstOk + (r.allOk && !p.tried ? 1 : 0), stars: p.stars + (r.allOk && !p.tried ? 1 : 0), shake: r.allOk ? p.shake : p.shake + 1 }))
-  }
-  function next() {
-    ds.reset()
-    if (st.i + 1 >= items.length) { setSt(p => ({ ...p, done: true, status: 'idle' })); setBurst(Date.now()); onDone(); return }
-    setSt(p => ({ ...p, i: p.i + 1, typed: '', status: 'idle', tried: false, wrongFirst: false, revealed: false }))
-    window.setTimeout(() => inputRef.current?.focus(), 50)
-  }
-  const canCheck = ok || !!st.typed.trim()
-  const listening = ds.rec.listening
-  return (
-    <Frame topic={topic} card={card} onBack={() => { ds.reset(); onBack() }} right={<StarCounter n={st.stars} />}
-      sub={!st.done ? <Dots total={items.length} current={st.i} done={ok} color={color} /> : undefined}>
-      {st.done ? (
-        <DoneBox title="Süpersin!" line={`İlk denemede ${st.firstOk} / ${items.length} doğru`} color={color} onAgain={() => setSt(fresh())} onBack={onBack} backLabel="Haritaya dön" />
-      ) : q && (
-        <>
-          <div style={{ padding: 20, borderRadius: 26, background: '#FFFFFF', border: `3px solid ${tone.line}` }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: tone.ink, letterSpacing: '.03em' }}>{q.instruction}</div>
-            {q.model && <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 14, background: tone.soft, fontSize: 17, fontWeight: 700, color: '#5B5670' }}>Örnek: <b style={{ color: '#1E1B2E' }}>{deps.renderInline(q.model)}</b></div>}
-            <div className="kd-h" style={{ marginTop: 8, fontSize: 30, lineHeight: 1.15 }}>{q.cue}</div>
-          </div>
-          <label htmlFor="kd-drill" style={{ fontSize: 16, fontWeight: 800, color: '#3B3650', marginBottom: -8 }}>{speechOn ? 'Cevabın · yaz ya da mikrofona söyle' : 'Cevabın'}</label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <input id="kd-drill" ref={inputRef} key={`${st.i}-${st.shake}`} className={'kd-input' + (st.status === 'wrong' ? ' kd-shake' : '')} value={st.typed} readOnly={ok} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder={speechOn ? 'Yaz ya da söyle…' : 'Buraya yaz…'}
-              onChange={e => { const v = e.target.value; setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
-              style={{ flex: 1, minWidth: 0, border: ok ? '3px solid #22C55E' : st.status === 'wrong' ? '3px solid #FB923C' : `3px solid ${tone.line}`, background: ok ? '#F0FDF4' : '#FFFFFF' }} />
-            {speechOn && !ok && (
-              <button type="button" className={'kd-tap' + (listening ? ' kd-pulse' : '')} onClick={() => ds.rec.toggle()} aria-label={listening ? 'Dinlemeyi durdur' : 'Mikrofonla söyle'}
-                style={{ width: 62, height: 62, flexShrink: 0, borderRadius: '50%', background: listening ? color : '#FFFFFF', border: `3px solid ${color}`, color: listening ? '#FFFFFF' : color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {listening
-                  ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg>
-                  : <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></svg>}
-              </button>
-            )}
-          </div>
-          {speechOn && !ok && listening && (
-            <div style={{ padding: '10px 14px', borderRadius: 16, background: '#F1F6FB', border: '2px solid #C9DCEC', fontSize: 16, fontWeight: 800, color: '#2F4F6B' }}>
-              Dinliyorum… Şimdi söyle!{ds.rec.interim && <div style={{ marginTop: 4, fontWeight: 700 }}>{ds.rec.interim}</div>}
-            </div>
-          )}
-          {speechOn && !ok && !listening && ds.rec.errorText && (
-            <div style={{ padding: '10px 14px', borderRadius: 16, background: '#FEF3C7', color: '#92400E', fontSize: 15, fontWeight: 700, lineHeight: 1.45 }}>{ds.rec.errorText}</div>
-          )}
-          {speechOn && !ok && !listening && ds.heard && st.status !== 'wrong' && (
-            <div style={{ padding: '12px 14px', borderRadius: 16, background: '#F1F6FB', border: '2px solid #C9DCEC', color: '#2F4F6B' }}>
-              <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 4 }}>Bunu mu söyledin?</div>
-              <HighlightedSentence text={ds.heard} size={22} />
-              <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>Doğruysa Kontrol et'e bas. Değilse kutuda düzelt.</div>
-            </div>
-          )}
-          {ok && <OkBox wrongFirst={st.wrongFirst} />}
-          {hint && (
-            <div style={{ padding: '14px 16px', borderRadius: 20, background: '#FFF7ED', border: '2px solid #FDBA74' }}>
-              <div className="kd-h" style={{ fontSize: 22, color: '#9A3412' }}>Neredeyse! Bir daha dene</div>
-              {hint.extra ? <div style={{ marginTop: 6, fontSize: 17, fontWeight: 800, color: '#9A3412' }}>Cümlenin sonunda fazladan kelime var.</div> : <HintRow parts={hint.parts} />}
-            </div>
-          )}
-          {st.revealed && !ok && (
-            <div style={{ padding: '12px 16px', borderRadius: 18, background: '#FEF9C3', border: '2px solid #FDE047', fontSize: 18, fontWeight: 800, color: '#713F12' }}>Cevap: {deps.showExpected(q.expected)} <span style={{ fontWeight: 700 }}>— şimdi sen yaz</span></div>
-          )}
-          <button className="kd-big kd-tap" disabled={!canCheck} style={{ background: ok ? '#16A34A' : color }} onClick={() => (ok ? next() : check())}>{ok ? (st.i + 1 >= items.length ? 'Bitir' : 'Sonraki') : 'Kontrol et'}</button>
-          {!ok && st.wrongFirst && !st.revealed && (
-            <button className="kd-soft kd-tap" style={{ border: '2px solid #E9D5FF', color: '#6B21A8' }} onClick={() => setSt(p => ({ ...p, revealed: true }))}>Cevabı göster</button>
-          )}
-        </>
-      )}
-      <Confetti burst={burst} />
-    </Frame>
-  )
-}
-
-// ── Shadowing: büyük cümle kartı, dinle ve tekrar et ────────────────────────
-// Konuşma açıksa (Units'te shadowing_konusma boş) büyük mikrofon: çocuk cümleyi
-// söyler, söylediği kelimeler yeşil olur; hepsini söyleyince konfeti. Ses
-// saklanmaz; tanıyıcının yazdığı cümle çocuğun Konuşma cevaplarına yazılır
-// (öğretmen önizlemesi kaydedilmez).
-function KidsShadowing({ topic, onBack, onDone }: { topic: KidsTopic; onBack: () => void; onDone: () => void }) {
+// ═══ SHADOWING ═════════════════════════════════════════════════════════════
+function KidsShadowing({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
   const { url, segments, clips } = topic.shadowing
   const audio = useKidsAudio()
-  const color = CARD_META.shadowing.bg
   const sentences = clips.length > 0 ? segments.map((s, i) => ({ text: s.text, clip: clips[i] ?? '' })) : segments.map(s => ({ text: s.text, clip: '' }))
   const [i, setI] = useState(0)
   const [slow, setSlow] = useState(false)
   const [burst, setBurst] = useState(0)
+  const [tts, setTts] = useState(false)
   const [canSpeak] = useState(() => speechSupported())
-  const [heardLast, setHeardLast] = useState(false)
   const [finished, setFinished] = useState(false)
   const speechOn = canSpeak && topic.shadowing.speech !== false
   const rate = slow ? 0.75 : 1
   const cur = sentences[i]
   const sp = useShadowSpeech(cur?.text ?? '', (heard, r) => {
-    activitySpeech({
-      question_id: `${topic.id}|shadowing|${i + 1}`,
-      question_text: `Shadowing: ${(cur?.text ?? '').trim()}`,
-      question_type: 'fixed',
-      raw_text: heard,
-      confirmed_text: heard,
-      input_mode: 'voice',
-      result: r.complete ? 'correct' : 'wrong',
-    })
+    activitySpeech({ question_id: `${topic.id}|shadowing|${i + 1}`, question_text: `Shadowing: ${(cur?.text ?? '').trim()}`, question_type: 'fixed', raw_text: heard, confirmed_text: heard, input_mode: 'voice', result: r.complete ? 'correct' : 'wrong' })
     if (r.complete) setBurst(Date.now())
   })
   function track(idx: number) {
     activityStat('shadowing', s => {
       const seen: number[] = Array.isArray(s.s) ? s.s : (s.s = [])
       if (seen.includes(idx)) bump(s, 'replays'); else if (seen.length < 500) seen.push(idx)
-      const sp = s.speeds && typeof s.speeds === 'object' ? s.speeds : (s.speeds = {})
+      const spd = s.speeds && typeof s.speeds === 'object' ? s.speeds : (s.speeds = {})
       const k = String(rate)
-      sp[k] = (Number(sp[k]) || 0) + 1
+      spd[k] = (Number(spd[k]) || 0) + 1
     })
   }
   function playAt(idx: number) {
@@ -1831,70 +2129,424 @@ function KidsShadowing({ topic, onBack, onDone }: { topic: KidsTopic; onBack: ()
     if (!sen) return
     if (sp.rec.listening) sp.rec.abort()
     track(idx)
-    if (idx === sentences.length - 1) setHeardLast(true)
     if (sen.clip) void audio.play(sen.clip, 0, undefined, rate)
-    else { const s = segments[idx]; void audio.play(url, s.start, s.end, rate) }
+    else if (url) { const s = segments[idx]; void audio.play(url, s.start, s.end, rate) }
+    else { sayEn(sen.text, slow ? 0.65 : 0.9); setTts(true); window.setTimeout(() => setTts(false), 1800) }
   }
   function go(d: number) {
     const ni = Math.max(0, Math.min(sentences.length - 1, i + d))
     if (ni === i) return
-    setI(ni)
-    playAt(ni)
+    setI(ni); playAt(ni)
   }
   function listen() {
     if (sp.rec.listening) { sp.rec.stop(); return }
-    audio.stop()
-    sp.start()
+    audio.stop(); sp.start()
   }
+  const stopAll = () => { audio.stop(); sp.rec.abort() }
   const listening = sp.rec.listening
   const result = !listening ? sp.result : null
-  return (
-    <Frame topic={topic} card="shadowing" onBack={() => { audio.stop(); sp.rec.abort(); onBack() }} sub={<Dots total={sentences.length} current={i} done={false} color={color} />}>
-      <div key={i} className="kd-pop" style={{ minHeight: 150, padding: '24px 20px', borderRadius: 28, background: '#FFFFFF', border: `4px solid ${audio.playing ? color : `${color}33`}`, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', transition: 'border-color .2s' }}>
-        <span className="kd-h" style={{ fontSize: 30, lineHeight: 1.25 }}>{cur?.text}</span>
-      </div>
-      <p style={{ margin: 0, textAlign: 'center', fontSize: 17, fontWeight: 800, color: '#5B5670' }}>Dinle, sonra sesli tekrar et!</p>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
-        <button className="kd-soft kd-tap" disabled={i === 0} onClick={() => go(-1)} aria-label="Önceki cümle" style={{ border: `2px solid ${color}44`, color: '#3B3650', opacity: i === 0 ? .45 : 1, width: 64, padding: 0, fontSize: 24 }}>⏮</button>
-        <PlayButton big playing={audio.playing} color={color} label="Cümleyi dinle" onClick={() => (audio.playing ? audio.stop() : playAt(i))} />
-        <button className="kd-soft kd-tap" disabled={i >= sentences.length - 1} onClick={() => go(1)} aria-label="Sonraki cümle" style={{ border: `2px solid ${color}44`, color: '#3B3650', opacity: i >= sentences.length - 1 ? .45 : 1, width: 64, padding: 0, fontSize: 24 }}>⏭</button>
-      </div>
-      <button className="kd-tap" onClick={() => setSlow(s => !s)} aria-pressed={slow} style={{ alignSelf: 'center', minHeight: 44, padding: '0 18px', borderRadius: 999, background: slow ? color : '#FFFFFF', color: slow ? '#FFFFFF' : '#3B3650', border: `2px solid ${color}55`, fontWeight: 800, fontSize: 16 }}>🐢 Yavaş</button>
-      {speechOn && cur && (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '18px 16px', borderRadius: 26, background: '#FFFFFF', border: `3px solid ${color}33`, textAlign: 'center' }}>
-          <button className={'kd-tap' + (listening ? ' kd-pulse' : '')} onClick={listen} aria-label={listening ? 'Dinlemeyi durdur' : 'Cümleyi söyle'}
-            style={{ width: 84, height: 84, borderRadius: '50%', background: listening ? color : '#FFFFFF', border: `4px solid ${color}`, color: listening ? '#FFFFFF' : color, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 8px 20px ${color}40`, flexShrink: 0 }}>
-            {listening
-              ? <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg>
-              : <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></svg>}
-          </button>
-          <div className="kd-h" style={{ fontSize: 22, color: result?.complete ? '#15803D' : '#3B3650' }}>
-            {listening ? 'Dinliyorum… Şimdi söyle!' : result ? (result.complete ? 'Harika! Hepsini söyledin!' : 'Bir daha dene!') : 'Şimdi sen söyle!'}
-          </div>
-          {listening && sp.rec.interim && <div style={{ fontSize: 18, fontWeight: 700, color: '#5B5670' }}>{sp.rec.interim}</div>}
-          {sp.rec.errorText && !listening && <div style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 16, padding: '10px 14px', fontSize: 15, fontWeight: 700, lineHeight: 1.45 }}>{sp.rec.errorText}</div>}
-          {result && (
-            <>
-              <div><ShadowWords words={result.words} size={26} /></div>
-              {!result.complete && <div style={{ fontSize: 15, fontWeight: 800, color: '#5B5670' }}>{shadowCountText(result)}</div>}
-              <button className="kd-soft kd-tap" onClick={() => { audio.stop(); sp.start() }} style={{ border: `2px solid ${color}55`, color: '#3B3650' }}>🔁 Tekrar dene</button>
-            </>
-          )}
+  const playing = audio.playing || tts
+  const n = sentences.length
+  const lastOne = i >= n - 1
+  let body: ReactNode
+  if (finished) {
+    body = <KsDone title="Bütün cümleleri söyledin!" lines={[]} onBack={onBack} />
+  } else {
+    body = (
+      <>
+        <div className="ks-intro"><span className="ks-num">{i + 1}</span><span><small>ÖNCE DİNLE</small><h2>Dinle, sonra sen söyle</h2></span><KsDots n={n} i={i} /></div>
+        <div className={'ks-player' + (playing ? ' on' : '')}>
+          <button type="button" className="ks-pbtn" onClick={() => (audio.playing ? audio.stop() : playAt(i))} aria-label={audio.playing ? 'Durdur' : 'Cümleyi dinle'}>{audio.playing ? KS_STOP : <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>}</button>
+          <span className="ks-wave" aria-hidden="true">{KS_WAVE.map((h, k) => <i key={k} style={{ height: h, animationDelay: `${k * 0.06}s` }} />)}</span>
+          <button type="button" className={'ks-slow' + (slow ? ' on' : '')} onClick={() => setSlow(s => !s)} aria-pressed={slow}>🐢 Yavaş</button>
         </div>
-      )}
-      {heardLast && i === sentences.length - 1 && (
-        finished ? (
-          <div className="kd-pop" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 20, borderRadius: 26, background: '#FFFFFF', textAlign: 'center' }}>
-            <StarIcon size={64} className="kd-star" />
-            <div className="kd-h" style={{ fontSize: 28, color }}>Bütün cümleleri söyledin!</div>
-            <button className="kd-big kd-tap" style={{ background: color }} onClick={() => { audio.stop(); sp.rec.abort(); onBack() }}>Haritaya dön</button>
+        <div className="ks-shw">
+          {result
+            ? result.words.map((w, k) => <span key={k} className={w.said === true ? 'ok' : w.said === false ? 'miss' : ''}>{w.text}</span>)
+            : <span>{cur?.text}</span>}
+        </div>
+        {speechOn ? (
+          <div className="ks-micwrap">
+            <button type="button" className={'ks-mic' + (listening ? ' on' : '')} onClick={listen} aria-label={listening ? 'Dinlemeyi durdur' : 'Cümleyi söyle'}>{listening ? KS_STOP : ksMic(34)}</button>
+            {listening
+              ? <><h3>Dinliyorum… Şimdi söyle!</h3>{sp.rec.interim && <span className="ks-heard">{sp.rec.interim}</span>}</>
+              : result
+                ? result.complete
+                  ? <h3 className="ok">Harika! Hepsini söyledin!</h3>
+                  : <><h3>Bir daha dene!</h3><p>{shadowCountText(result)}</p><button type="button" className="ks-sbtn" onClick={() => { audio.stop(); sp.start() }}>🔁 Tekrar dene</button></>
+                : <><h3>Şimdi sen söyle</h3><p>Mikrofona dokun ve cümleyi tekrar et.</p></>}
+            {sp.rec.errorText && !listening && <div className="ks-box warn">{sp.rec.errorText}</div>}
           </div>
         ) : (
-          <button className="kd-big kd-tap kd-pop" style={{ background: '#16A34A' }} onClick={() => { audio.stop(); setFinished(true); setBurst(Date.now()); onDone() }}>Bitirdim!</button>
-        )
-      )}
+          <div className="ks-micwrap"><h3>Şimdi sen söyle</h3><p>Dinle, sonra cümleyi yüksek sesle tekrar et.</p></div>
+        )}
+      </>
+    )
+  }
+  return (
+    <KsShell topic={topic} card="shadowing" eyebrow="DİNLE VE TEKRAR ET" title="Shadowing" note="Dinle, sonra aynı ritimle sen söyle." step={step} onBack={() => { stopAll(); onBack() }}>
+      <div className="ks-lay">
+        <KsScene m={m} cap={cur?.text ?? topic.title} />
+        <section className="ks-work">
+          <div className="ks-body">{body}</div>
+          {!finished && (
+            <div className="ks-foot">
+              <button type="button" className="ks-sbtn" disabled={i === 0} onClick={() => go(-1)}>‹ Önceki</button>
+              <span className="ks-fb" />
+              {lastOne
+                ? <button type="button" className="ks-btn fin" onClick={() => { stopAll(); setFinished(true); setBurst(Date.now()); onDone() }}>Bitirdim!</button>
+                : <button type="button" className="ks-btn" onClick={() => go(1)}>Sonraki ›</button>}
+            </div>
+          )}
+        </section>
+      </div>
       <Confetti burst={burst} />
-    </Frame>
+    </KsShell>
+  )
+}
+
+// ═══ DICTATION ═════════════════════════════════════════════════════════════
+// İlk cümleler BOŞLUKLU (Units: dictation_bosluk kelimeleri), son N cümle TAM
+// CÜMLE (dictation_tam, boşsa 2). Harf ipucu ilk yanlıştan sonra. Mikrofon yok.
+function KidsDictation({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
+  const segs = topic.dictation.segments
+  const url = topic.dictation.url
+  const audio = useKidsAudio()
+  const items = useMemo(() => {
+    const gaps = new Set((topic.dictation.gaps ?? []).map(ksWord).filter(Boolean))
+    const fullN = topic.dictation.fullN ?? 2
+    return segs.map((s, idx) => {
+      const ws = s.text.split(/\s+/).filter(Boolean)
+      if (!gaps.size || idx >= segs.length - fullN) return { seg: s, ws, gi: -1 }
+      const gi = ws.findIndex(w => gaps.has(ksWord(w)))
+      return { seg: s, ws, gi }
+    })
+  }, [segs, topic.dictation.gaps, topic.dictation.fullN])
+  const fresh = () => ({ i: 0, typed: '', status: 'idle' as 'idle' | 'ok' | 'wrong', tried: false, wrongFirst: false, revealed: false, stars: 0, firstOk: 0, done: false })
+  const [st, setSt] = useState(fresh)
+  const [slow, setSlow] = useState(false)
+  const [tts, setTts] = useState(false)
+  const [burst, setBurst] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  useShowFeedback(st.status === 'idle' ? '' : `${st.status}${st.i}${st.tried}`)
+  const it = items[Math.min(st.i, items.length - 1)]
+  const seg = it?.seg
+  const gap = !!it && it.gi >= 0
+  const gapWord = gap ? it.ws[it.gi] : ''
+  const ok = st.status === 'ok'
+  const nameSet = useMemo(() => buildNameSet(segs.map(s => s.text), { show: topic.dictation.namesShow, ask: topic.dictation.namesAsk }), [segs, topic.dictation.namesShow, topic.dictation.namesAsk])
+  const names = seg && !gap ? namesInSentence(seg.text, nameSet) : []
+  const res = useMemo(() => (st.status !== 'idle' && seg && !gap ? checkDictation(seg.text, st.typed, nameSet) : null), [st.status, seg, gap, st.typed, nameSet])
+  function playCur(idx = st.i) {
+    const s = items[idx]?.seg
+    if (!s) return
+    if (url) void audio.play(url, s.start, s.end, slow ? 0.75 : 1)
+    else { sayEn(s.text, slow ? 0.65 : 0.9); setTts(true); window.setTimeout(() => setTts(false), 1800) }
+  }
+  function check() {
+    if (!seg || ok || !st.typed.trim()) return
+    const good = gap ? ksWord(st.typed) === ksWord(gapWord) : checkDictation(seg.text, st.typed, nameSet).allOk
+    if (!st.tried) {
+      activityStat('dictation', s => { bump(s, 'written'); if (good) bump(s, 'first') })
+      if (!good) activityMiss('dictation', seg.text, st.typed)
+    } else if (good && st.wrongFirst) activityStat('dictation', s => bump(s, 'hinted'))
+    if (good && !st.tried) setBurst(Date.now())
+    setSt(p => ({ ...p, status: good ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !good), firstOk: p.firstOk + (good && !p.tried ? 1 : 0), stars: p.stars + (good && !p.tried ? 1 : 0) }))
+  }
+  function next() {
+    audio.stop()
+    if (st.i + 1 >= items.length) { setSt(p => ({ ...p, done: true, status: 'idle' })); setBurst(Date.now()); onDone(); return }
+    const ni = st.i + 1
+    setSt(p => ({ ...p, i: ni, typed: '', status: 'idle', tried: false, wrongFirst: false, revealed: false }))
+    playCur(ni)
+    window.setTimeout(() => inputRef.current?.focus(), 50)
+  }
+  const onKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }
+  const onType = (v: string) => setSt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' }))
+  const firstFull = !!it && it.gi < 0 && st.i > 0 && (items[st.i - 1]?.gi ?? -1) >= 0
+  const wrong = st.status === 'wrong'
+  let body: ReactNode
+  if (st.done) {
+    body = <KsDone title="Süpersin!" lines={[`İlk denemede ${st.firstOk} / ${items.length} doğru`]} onAgain={() => setSt(fresh())} onBack={onBack} />
+  } else if (it && seg) {
+    body = (
+      <>
+        <div className="ks-intro"><span className="ks-num">{st.i + 1}</span><span><small>DİKKATLİCE DİNLE</small><h2>{gap ? 'Hangi kelime eksik?' : 'Cümlenin tamamını yaz'}</h2></span><span className="ks-stars">⭐ {st.stars}</span></div>
+        <span className="ks-dots2" aria-hidden="true">{items.map((_, j) => <i key={j} className={j === st.i ? 'on' : j < st.i ? 'past' : ''} />)}</span>
+        {firstFull && <div className="ks-lvup">⬆ Bir üst seviye: şimdi cümlenin tamamı!</div>}
+        <div className="ks-orbwrap">
+          <button type="button" className={'ks-orb' + (audio.playing || tts ? ' on' : '')} onClick={() => (audio.playing ? audio.stop() : playCur())} aria-label="Cümleyi dinle">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>
+            <span>Cümleyi dinle</span>
+          </button>
+          <button type="button" className={'ks-slow' + (slow ? ' on' : '')} onClick={() => setSlow(s => !s)} aria-pressed={slow}>🐢 Yavaş</button>
+        </div>
+        {gap ? (
+          <div className="ks-gapline">
+            {it.ws.map((w, j) => j === it.gi
+              ? <span key={j} className={'ks-gap' + (ok ? ' ok' : wrong ? ' no' : '')}>
+                <input ref={inputRef} value={st.typed} readOnly={ok} onChange={e => onType(e.target.value)} onKeyDown={onKey} placeholder="kelime" aria-label="Eksik kelime"
+                  autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} style={{ width: `${Math.max(4, gapWord.length) + 1.5}ch` }} />
+                {st.wrongFirst && !ok && <small>{gapWord[0]}{' _'.repeat(Math.max(0, ksWord(gapWord).length - 1))}</small>}
+              </span>
+              : <span key={j}>{w}</span>)}
+          </div>
+        ) : (
+          <>
+            {names.length > 0 && <div className="ks-names">İsimler: {names.map(n => <span key={n}>{n}</span>)} <em style={{ fontStyle: 'normal', fontWeight: 700 }}>(bunları yazmasan da olur)</em></div>}
+            <label className="ks-lbl" htmlFor="ks-dict">Cevabın</label>
+            <input id="ks-dict" ref={inputRef} className={'ks-in1' + (ok ? ' ok' : wrong ? ' no' : '')} value={st.typed} readOnly={ok} onChange={e => onType(e.target.value)} onKeyDown={onKey}
+              placeholder="Buraya yaz…" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+            {wrong && res && (
+              <div className="ks-hint">
+                {res.hintParts.map((p, k) => <span key={k} className={p.kind === 'ok' ? 'ok' : p.kind === 'hint' ? 'h' : 'm'}>{p.kind === 'ok' ? p.word : p.kind === 'hint' ? `${p.word[0]}${'_'.repeat(Math.max(1, p.word.length - 1))}` : '•'.repeat(Math.max(2, Math.min(8, p.word.length)))}</span>)}
+              </div>
+            )}
+            {wrong && res && res.extras.length > 0 && <div className="ks-box no">Fazladan kelime var: {res.extras.join(', ')}</div>}
+          </>
+        )}
+        {ok && <div className="ks-box ok">⭐ {okText(st.wrongFirst)}</div>}
+        {ok && res && res.notes.map((nt, k) => <div key={k} className="ks-box info">💡 {dictNoteText(nt)}</div>)}
+        {wrong && <div className="ks-box no">Neredeyse! Bir daha dene.</div>}
+        {st.revealed && !ok && <div className="ks-box ans">Cevap: {gap ? gapWord : seg.text} <span style={{ fontWeight: 700 }}>— şimdi sen yaz</span></div>}
+      </>
+    )
+  }
+  return (
+    <KsShell topic={topic} card="dictation" eyebrow="DUYDUĞUNU YAZ" title="Dictation" note="Önce eksik kelimeyi, sonra cümlenin tamamını yaz." step={step} onBack={() => { audio.stop(); onBack() }}>
+      <div className="ks-lay">
+        <KsScene m={m} label={`ÜNİTE · ${topic.title.toLocaleUpperCase('tr')}`} cap="Dinle ve yaz" />
+        <section className="ks-work">
+          <div className="ks-body">{body}</div>
+          {!st.done && (
+            <div className="ks-foot">
+              {!ok && st.wrongFirst && !st.revealed && <button type="button" className="ks-ghost" onClick={() => setSt(p => ({ ...p, revealed: true }))}>Cevabı göster</button>}
+              <span className="ks-fb" />
+              {ok
+                ? <button type="button" className={'ks-btn' + (st.i + 1 >= items.length ? ' fin' : '')} onClick={next}>{st.i + 1 >= items.length ? 'Bitir' : 'Sonraki'} ›</button>
+                : <button type="button" className="ks-btn" disabled={!st.typed.trim() || wrong} onClick={check}>Kontrol et ›</button>}
+            </div>
+          )}
+        </section>
+      </div>
+      <Confetti burst={burst} />
+    </KsShell>
+  )
+}
+
+// ═══ DRILL ve ÇEVİRİ ═══════════════════════════════════════════════════════
+// Drill: önce HIZLI TUR (secmeli_items; başında ((resim)) varsa RESME BAK),
+// sonra CÜMLEYİ KUR (tablodaki maddeler). Yazmalı maddede 🧩 Bloklarla /
+// ✍️ Yazarak anahtarı (Drill'de varsayılan yazarak, Çeviri'de bloklarla);
+// bloklarda 2 şaşırtmaca kelime. Mikrofon "konusma" sütununa göre.
+// Çeviri: son 2 maddeden önce "Meydan okumaya var mısın?" – kabul edilirse son
+// 2 madde yazarak; başarınca 🏅 madalya; başaramazsa kayıp yok.
+type PItem = { t: 'choice'; c: KChoice } | { t: 'write'; q: KDrillItem }
+const firstAlt = (e: string) => e.split('//')[0].trim()
+function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { topic: KidsTopic; m: Mascot; deps: KidsDeps; step: string; onBack: () => void; onDone: () => void; card?: 'drill' | 'translate' }) {
+  const isTr = card === 'translate'
+  const items: PItem[] = useMemo(() => (isTr
+    ? topic.translate.items.map(q => ({ t: 'write' as const, q }))
+    : [...(topic.drill.choices ?? []).map(c => ({ t: 'choice' as const, c })), ...topic.drill.items.map(q => ({ t: 'write' as const, q }))]), [isTr, topic.translate.items, topic.drill.choices, topic.drill.items])
+  const n = items.length
+  const chalFrom = isTr && n >= 4 ? n - 2 : -1
+  const pool = useMemo(() => {
+    const own = isTr ? (topic.translate.distract ?? []) : []
+    if (own.length) return own
+    const all = (isTr ? topic.translate.items : topic.drill.items).flatMap(q => firstAlt(q.expected).split(/\s+/))
+    return Array.from(new Set(all.map(w => w.replace(/[.,!?]+$/, '')).filter(w => w.length <= 8)))
+  }, [isTr, topic.translate.distract, topic.translate.items, topic.drill.items])
+  const fresh = () => ({ i: 0, stars: 0, firstOk: 0, medals: 0, done: false, challenge: null as null | boolean })
+  const [run, setRun] = useState(fresh)
+  const freshItem = () => ({ typed: '', sel: '', picked: [] as number[], status: 'idle' as 'idle' | 'ok' | 'wrong', tried: false, wrongFirst: false, revealed: false, medal: false })
+  const [it, setIt] = useState(freshItem)
+  const [mode, setMode] = useState<'write' | 'blocks'>(isTr ? 'blocks' : 'write')
+  const [burst, setBurst] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  useShowFeedback(it.status === 'idle' ? '' : `${it.status}${run.i}`)
+  const cur = items[Math.min(run.i, n - 1)]
+  const q = cur?.t === 'write' ? cur.q : null
+  const ok = it.status === 'ok'
+  const wrong = it.status === 'wrong'
+  const inChal = isTr && run.challenge === true && run.i >= chalFrom && chalFrom >= 0
+  const offer = isTr && chalFrom >= 0 && run.i === chalFrom && run.challenge === null && !run.done
+  const [canSpeak] = useState(() => speechSupported())
+  const speechOn = canSpeak && !!q?.speech && mode === 'write'
+  const ds = useDrillSpeech(t => setIt(p => (p.status === 'ok' ? p : { ...p, typed: t, status: 'idle' })))
+  const listening = ds.rec.listening
+  // Bloklar: cevabın kelimeleri + 2 şaşırtmaca (cevapta olmayan)
+  const bank = useMemo(() => {
+    if (!q) return [] as { w: string; id: number }[]
+    const words = firstAlt(q.expected).split(/\s+/).filter(Boolean)
+    const have = new Set(words.map(ksWord))
+    const dis = ksShuffle(pool.filter(w => !have.has(ksWord(w))), run.i + 3).slice(0, 2)
+    return ksShuffle([...words, ...dis].map((w, id) => ({ w, id })), run.i + 11)
+  }, [q, pool, run.i])
+  const typedAnswer = mode === 'blocks' && q ? it.picked.map(id => bank.find(b => b.id === id)?.w ?? '').join(' ') : it.typed
+  const hint = wrong && q && mode === 'write' ? deps.answerHint(q.expected, it.typed) : null
+  function reset(nextMode?: 'write' | 'blocks') { ds.reset(); setIt(freshItem()); if (nextMode) setMode(nextMode) }
+  function check() {
+    if (!cur || ok) return
+    let good: boolean
+    if (cur.t === 'choice') { if (!it.sel) return; good = it.sel === cur.c.ans }
+    else {
+      if (!typedAnswer.trim()) return
+      good = deps.answerHint(cur.q.expected, typedAnswer).allOk
+      if (speechOn && ds.heard) {
+        activitySpeech({ question_id: `${topic.id}|${card}|${run.i + 1}`, question_text: `${isTr ? 'Çeviri' : 'Drill'}: ${cur.q.cue}`, question_type: 'fixed', raw_text: ds.heard, confirmed_text: it.typed.trim(), input_mode: 'voice', result: good ? 'correct' : 'wrong' })
+      }
+    }
+    if (!it.tried) {
+      activityStat(card, s => {
+        bump(s, good ? 'ok' : 'hard')
+        if (cur.t === 'write' && cur.q.topicId) {
+          const ids: string[] = Array.isArray(s.topics) ? s.topics : (s.topics = [])
+          if (!ids.includes(cur.q.topicId) && ids.length < 200) ids.push(cur.q.topicId)
+          if (!good) {
+            const h = s.hard_topics && typeof s.hard_topics === 'object' ? s.hard_topics : (s.hard_topics = {})
+            const e = h[cur.q.topicId] || (h[cur.q.topicId] = { label: cur.q.topicLabel || cur.q.topicId, n: 0 })
+            e.n = (Number(e.n) || 0) + 1
+          }
+        }
+      })
+    }
+    const medal = good && inChal && mode === 'write' && !it.revealed
+    if (good && (!it.tried || medal)) setBurst(Date.now())
+    setIt(p => ({ ...p, status: good ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !good), medal }))
+    if (good) setRun(r => ({ ...r, stars: r.stars + (it.tried ? 0 : 1), firstOk: r.firstOk + (it.tried ? 0 : 1), medals: r.medals + (medal ? 1 : 0) }))
+  }
+  function next() {
+    if (run.i + 1 >= n) { ds.reset(); setRun(r => ({ ...r, done: true })); setBurst(Date.now()); onDone(); return }
+    const ni = run.i + 1
+    setRun(r => ({ ...r, i: ni }))
+    reset(isTr ? (run.challenge === true && ni >= chalFrom ? 'write' : 'blocks') : 'write')
+    window.setTimeout(() => inputRef.current?.focus(), 50)
+  }
+  const can = cur?.t === 'choice' ? !!it.sel : !!typedAnswer.trim()
+  const stars = <span className="ks-stars">⭐ {run.stars}{run.medals ? ` · 🏅 ${run.medals}` : ''}</span>
+  const dots2 = <span className="ks-dots2" aria-hidden="true">{items.map((_, j) => <i key={j} className={j === run.i && !run.done ? 'on' : j < run.i || run.done ? 'past' : ''} />)}</span>
+  let body: ReactNode
+  if (run.done) {
+    body = <KsDone title="Süpersin!" lines={[`İlk denemede ${run.firstOk} / ${n} doğru`, ...(run.medals ? [<span key="m" className="medal">🏅 Meydan okumayı başardın! ({run.medals})</span>] : [])]} onAgain={() => { setRun(fresh()); reset(isTr ? 'blocks' : 'write') }} onBack={onBack} />
+  } else if (offer) {
+    body = (
+      <div className="ks-done">
+        <b>🏅</b><h2>Meydan okumaya var mısın?</h2>
+        <p style={{ fontWeight: 700 }}>Son {n - run.i} cümleyi blok olmadan, kendin yaz ya da söyle.<br />Başarırsan madalya kazanırsın; başaramazsan hiçbir şey kaybetmezsin.</p>
+        <div className="ks-btns">
+          <button type="button" className="ks-sbtn" onClick={() => { setRun(r => ({ ...r, challenge: false })); reset('blocks') }}>🧩 Bloklarla devam</button>
+          <button type="button" className="ks-btn" onClick={() => { setRun(r => ({ ...r, challenge: true })); reset('write') }}>✍️ Evet, yazarak yaparım</button>
+        </div>
+      </div>
+    )
+  } else if (cur) {
+    const intro = cur.t === 'choice'
+      ? <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>HIZLI TUR</small><h2>Doğru olanı seç</h2></span>{stars}</div>
+      : isTr
+        ? <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>{inChal ? '🏅 MEYDAN OKUMA' : 'İNGİLİZCEYE ÇEVİR'}</small><h2>“{cur.q.cue}”</h2></span>{stars}</div>
+        : <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>CÜMLEYİ KUR</small><h2>Cümleyi kendin kur</h2></span>{stars}</div>
+    let work: ReactNode = null
+    if (cur.t === 'choice') {
+      const c = cur.c
+      work = (
+        <>
+          <div className="ks-qcard">
+            <small>{c.pic ? 'RESME BAK' : 'DOĞRU OLANI SEÇ'}</small>
+            {c.pic && <img className="ks-qpic" src={picSrc(c.pic)} alt="" />}
+            <div className="ks-cue">{c.q.split('___').map((p, k, a) => <span key={k}>{p}{k < a.length - 1 && <b>{ok ? c.ans : '___'}</b>}</span>)}</div>
+          </div>
+          <div className="ks-big">
+            {ksShuffle(c.opts, run.i * 5 + 1).map(o => (
+              <button type="button" key={o} className={ok && o === c.ans ? 'ok' : wrong && o === it.sel ? 'no' : o === it.sel ? 'sel' : ''}
+                onClick={() => { if (!ok) setIt(p => ({ ...p, sel: o, status: 'idle' })) }}>{o}</button>
+            ))}
+          </div>
+        </>
+      )
+    } else {
+      const qq = cur.q
+      const toggle = (
+        <div className="ks-tog" role="group" aria-label="Cevap biçimi">
+          <button type="button" aria-pressed={mode === 'blocks'} onClick={() => { if (!ok) { ds.reset(); setMode('blocks'); setIt(p => ({ ...p, status: 'idle', picked: [] })) } }}>🧩 Bloklarla</button>
+          <button type="button" aria-pressed={mode === 'write'} onClick={() => { if (!ok) { setMode('write'); setIt(p => ({ ...p, status: 'idle', typed: '' })) } }}>✍️ Yazarak</button>
+        </div>
+      )
+      const used = new Set(it.picked)
+      work = (
+        <>
+          {!isTr && (
+            <div className="ks-qcard">
+              <small>{qq.instruction.toLocaleUpperCase('tr')}</small>
+              {qq.model && <div className="ks-model">Örnek: <b>{deps.renderInline(qq.model)}</b></div>}
+              <div className="ks-cue">{qq.cue}</div>
+            </div>
+          )}
+          {toggle}
+          {mode === 'blocks' ? (
+            <>
+              <div className={'ks-line' + (it.picked.length ? '' : ' empty') + (ok ? ' ok' : wrong ? ' no' : '')}>
+                {it.picked.map(id => <button type="button" key={id} className="ks-blk" onClick={() => { if (!ok) setIt(p => ({ ...p, picked: p.picked.filter(x => x !== id), status: 'idle' })) }}>{bank.find(b => b.id === id)?.w}</button>)}
+              </div>
+              <div className="ks-bank">
+                {bank.map(b => <button type="button" key={b.id} className={'ks-blk' + (used.has(b.id) ? ' used' : '')} disabled={ok} onClick={() => setIt(p => ({ ...p, picked: [...p.picked, b.id], status: 'idle' }))}>{b.w}</button>)}
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="ks-lbl" htmlFor="ks-drill">{speechOn ? 'Cevabın · yaz ya da mikrofona söyle' : 'Cevabın'}</label>
+              <div className="ks-inrow">
+                <input id="ks-drill" ref={inputRef} className={'ks-in1' + (ok ? ' ok' : wrong ? ' no' : '')} value={it.typed} readOnly={ok}
+                  onChange={e => { const v = e.target.value; setIt(p => ({ ...p, typed: v, status: p.status === 'ok' ? 'ok' : 'idle' })) }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (ok) next(); else check() } }}
+                  placeholder={speechOn ? 'Yaz ya da söyle…' : 'Buraya yaz…'} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+                {speechOn && !ok && <button type="button" className={'ks-mic sm' + (listening ? ' on' : '')} onClick={() => ds.rec.toggle()} aria-label={listening ? 'Dinlemeyi durdur' : 'Mikrofonla söyle'}>{listening ? KS_STOP : ksMic(26)}</button>}
+              </div>
+              {speechOn && !ok && listening && <div className="ks-box info">Dinliyorum… Şimdi söyle!{ds.rec.interim && <div style={{ fontWeight: 700 }}>{ds.rec.interim}</div>}</div>}
+              {speechOn && !ok && !listening && ds.rec.errorText && <div className="ks-box warn">{ds.rec.errorText}</div>}
+              {speechOn && !ok && !listening && ds.heard && !wrong && (
+                <div className="ks-box info">Bunu mu söyledin?<div><HighlightedSentence text={ds.heard} size={22} /></div><span style={{ fontSize: 13, fontWeight: 700 }}>Doğruysa Kontrol et'e bas. Değilse kutuda düzelt.</span></div>
+              )}
+              {hint && (hint.extra
+                ? <div className="ks-box no">Cümlenin sonunda fazladan kelime var.</div>
+                : <div className="ks-hint">{hint.parts.map((p, k) => <span key={k} className={p.kind === 'ok' ? 'ok' : p.kind === 'hint' ? 'h' : 'm'}>{p.kind === 'ok' ? p.word : p.kind === 'hint' ? `${p.word[0]}${'_'.repeat(Math.max(1, p.word.length - 1))}` : '•'.repeat(Math.max(2, Math.min(8, p.word.length)))}</span>)}</div>)}
+            </>
+          )}
+          {isTr && qq.tip && <div className="ks-ttip">{KS_BRAIN}<span>{qq.tip}</span></div>}
+        </>
+      )
+    }
+    const ans = cur.t === 'choice' ? cur.c.ans : deps.showExpected(cur.q.expected)
+    body = (
+      <>
+        {intro}{dots2}{work}
+        {ok && <div className="ks-box ok">{it.medal ? '🏅 Meydan okumayı başardın!' : `⭐ ${okText(it.wrongFirst)}`}</div>}
+        {wrong && <div className="ks-box no">Neredeyse! Bir daha dene.</div>}
+        {it.revealed && !ok && <div className="ks-box ans">Cevap: {ans} <span style={{ fontWeight: 700 }}>— şimdi sen {cur.t === 'choice' ? 'seç' : mode === 'blocks' ? 'kur' : 'yaz'}</span></div>}
+      </>
+    )
+  }
+  const meta = isTr
+    ? { eb: 'CÜMLEYİ KUR', ti: 'Çeviri', note: 'Türkçe cümleyi İngilizce kur.' }
+    : { eb: 'OYNA VE PEKİŞTİR', ti: 'Drill', note: 'Doğru cevabı bul, sonra cümleyi kendin kur.' }
+  return (
+    <KsShell topic={topic} card={card} eyebrow={meta.eb} title={meta.ti} note={meta.note} step={step} onBack={() => { ds.reset(); onBack() }}>
+      <div className="ks-lay">
+        <KsScene m={m} label={`ÜNİTE · ${topic.title.toLocaleUpperCase('tr')}`} cap={isTr ? 'Türkçeden İngilizceye' : 'Oyna ve pekiştir'} />
+        <section className="ks-work">
+          <div className="ks-body">{body}</div>
+          {!run.done && !offer && (
+            <div className="ks-foot">
+              {!ok && it.wrongFirst && !it.revealed && <button type="button" className="ks-ghost" onClick={() => setIt(p => ({ ...p, revealed: true }))}>Cevabı göster</button>}
+              <span className="ks-fb" />
+              {ok
+                ? <button type="button" className={'ks-btn' + (run.i + 1 >= n ? ' fin' : '')} onClick={next}>{run.i + 1 >= n ? 'Bitir' : 'Sonraki'} ›</button>
+                : <button type="button" className="ks-btn" disabled={!can || wrong} onClick={check}>Kontrol et ›</button>}
+            </div>
+          )}
+        </section>
+      </div>
+      <Confetti burst={burst} />
+    </KsShell>
   )
 }
 
@@ -2048,12 +2700,14 @@ export function KidsArea({ childName, childArea, account, topics: rawTopics, dep
   if (topic && nav.card) {
     const k = nav.card
     const onDone = () => cardDone(topic, k)
-    const screen = k === 'grammar' ? <KidsGrammar topic={topic} deps={deps} onBack={back} onDone={onDone} />
-      : k === 'listen' ? <KidsListen topic={topic} onBack={back} onDone={onDone} />
-      : k === 'dictation' ? <KidsDictation topic={topic} deps={deps} onBack={back} onDone={onDone} />
-      : k === 'drill' ? <KidsDrill topic={topic} deps={deps} onBack={back} onDone={onDone} />
-      : k === 'translate' ? <KidsDrill key="translate" topic={topic} deps={deps} onBack={back} onDone={onDone} card="translate" />
-      : <KidsShadowing topic={topic} onBack={back} onDone={onDone} />
+    const stops = tInf?.stops ?? []
+    const step = `${Math.max(1, stops.indexOf(k) + 1)} / ${Math.max(1, stops.length)}`
+    const screen = k === 'grammar' ? <KidsGrammar topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
+      : k === 'listen' ? <KidsListen topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
+      : k === 'dictation' ? <KidsDictation topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
+      : k === 'drill' ? <KidsDrill topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} />
+      : k === 'translate' ? <KidsDrill key="translate" topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} card="translate" />
+      : <KidsShadowing topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
     return <HomeCtx.Provider value={goHome}>{screen}</HomeCtx.Provider>
   }
 
