@@ -41,6 +41,8 @@ import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } fr
 import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
 import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './dictationCheck'
 import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsStore'
+import { LunaRig, LunaPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
+import type { LunaPose, LunaCmd } from './Luna'
 
 // ── Veri biçimleri ───────────────────────────────────────────────────────────
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
@@ -187,11 +189,13 @@ interface Mascot {
   guests: Reward[]
   // Maskot sayfasından gelen o anki hâl (KidsArea doldurur)
   stageName?: string; mapScale?: number; nestScale?: number
+  name?: string   // maskotun adı (Ömür'ün kedisi: Luna – 1 Aralık)
+  rig?: 'luna'    // parçalı, canlı maskot (P44): maskot tablosunun "gorsel" sütununda "luna"
 }
 const MASCOTS: Record<ChildArea, Mascot> = {
   child_omur: {
     // Figma Make'teki çizgi kedi (yer tutucu; kendi maskot görsellerimiz gelince değişecek)
-    base: 'cat-line.svg', happy: 'cat-line.svg', play: 'cat-line.svg', heartImg: 'heart-pink', toy: 'yarn', sound: 'Miyav!', label: 'Kedi',
+    base: 'cat-line.svg', happy: 'cat-line.svg', play: 'cat-line.svg', heartImg: 'heart-pink', toy: 'yarn', sound: 'Miyav!', label: 'Kedi', name: 'Luna',
     my: 'Kedin', to: 'Kedine', of: 'Kedinin', give: 'Kediye ver',
     stages: ['Yeni doğmuş yavru kedi', 'Yavru kedi', 'Genç kedi'],
     rewards: [{ img: 'fish', name: 'Balık' }, { img: 'milk', name: 'Süt' }, { img: 'yarn', name: 'Yün yumağı' }, { img: 'bell', name: 'Zil' }, { img: 'ribbon', name: 'Kurdele' }],
@@ -355,12 +359,12 @@ const STAGE_SCALE = [0.72, 0.86, 1]
 // Hatice'ye verilen Excel'le BİREBİR aynı. Basamaklar ünite başına değil, kupa
 // eşiğine göre (Hatice: "çok sık hayvan değişmesin"). Görsel boşsa şimdiki maskot.
 export const DEFAULT_MASCOT_ROWS: KMascotRow[] = [
-  { cocuk: 'omur', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: '', ad: 'Minik yavru' },
-  { cocuk: 'omur', sira: 2, evre: 'yavru', hal: '1', kiyafet: 'atkı', kupa: 2, boyut: 72, gorsel: '', ad: 'Atkılı minik yavru' },
-  { cocuk: 'omur', sira: 3, evre: 'yavru', hal: '2', kiyafet: '', kupa: 4, boyut: 82, gorsel: '', ad: 'Yavru' },
-  { cocuk: 'omur', sira: 4, evre: 'yavru', hal: '2', kiyafet: 'atkı', kupa: 6, boyut: 82, gorsel: '', ad: 'Atkılı yavru' },
-  { cocuk: 'omur', sira: 5, evre: 'yavru', hal: '3', kiyafet: '', kupa: 8, boyut: 92, gorsel: '', ad: 'Büyük yavru' },
-  { cocuk: 'omur', sira: 6, evre: 'yavru', hal: '3', kiyafet: 'atkı', kupa: 10, boyut: 92, gorsel: '', ad: 'Atkılı büyük yavru' },
+  { cocuk: 'omur', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: 'luna', ad: 'Minik yavru' },
+  { cocuk: 'omur', sira: 2, evre: 'yavru', hal: '1', kiyafet: 'atkı', kupa: 2, boyut: 72, gorsel: 'luna', ad: 'Atkılı minik yavru' },
+  { cocuk: 'omur', sira: 3, evre: 'yavru', hal: '2', kiyafet: '', kupa: 4, boyut: 82, gorsel: 'luna', ad: 'Yavru' },
+  { cocuk: 'omur', sira: 4, evre: 'yavru', hal: '2', kiyafet: 'atkı', kupa: 6, boyut: 82, gorsel: 'luna', ad: 'Atkılı yavru' },
+  { cocuk: 'omur', sira: 5, evre: 'yavru', hal: '3', kiyafet: '', kupa: 8, boyut: 92, gorsel: 'luna', ad: 'Büyük yavru' },
+  { cocuk: 'omur', sira: 6, evre: 'yavru', hal: '3', kiyafet: 'atkı', kupa: 10, boyut: 92, gorsel: 'luna', ad: 'Atkılı büyük yavru' },
   { cocuk: 'oztug', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: '', ad: 'Yeni doğmuş orka' },
   { cocuk: 'oztug', sira: 2, evre: 'yavru', hal: '2', kiyafet: '', kupa: 2, boyut: 86, gorsel: '', ad: 'Yavru orka' },
   { cocuk: 'oztug', sira: 3, evre: 'genç', hal: '1', kiyafet: '', kupa: 4, boyut: 100, gorsel: '', ad: 'Genç orka' },
@@ -400,7 +404,10 @@ function withStage(m: Mascot, rows: KMascotRow[], trophies: number): Mascot {
   if (!row) return m
   const pct = row.boyut > 0 ? Math.min(140, Math.max(40, row.boyut)) / 100 : 1
   const img = row.gorsel.trim()
-  return { ...m, base: img || m.base, happy: img || m.happy, play: img || m.play, stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
+  // "luna": parçalı Luna seti (boy yine bu satırdan); atkılı satırlar atkı
+  // çizimi gelene kadar atkısız görünür. Öteki ekranlar eski görselle kalır.
+  if (normTr(img) === 'luna') return { ...m, rig: 'luna', stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
+  return { ...m, rig: undefined, base: img || m.base, happy: img || m.happy, play: img || m.play, stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
 }
 
 // ── Harita geometrisi (dikey zikzak yol, YUKARIDAN AŞAĞI) ────────────────────
@@ -835,6 +842,54 @@ function MascotBtn({ m, life, style, big }: { m: Mascot; life: Life; style?: CSS
   )
 }
 
+// Luna'yı maskotun "yaşam" saatine bağlar (P44): dokununca sevinir ve miyavlar;
+// kendi kendine ara sıra hafif zıplar / ağzını açar ("Miyav!" balonu).
+// Yuvada (rest): bir süre dokunulmazsa önce UZANIR, 8 sn sonra UYUR;
+// dokununca uyanıp miyavlar. Haritada hep oturur.
+function LunaLive({ m, life, size, pose, flip, jump = 0, meow = 0, rest = false, onTap, big }: {
+  m: Mascot; life: Life; size: number; pose?: LunaPose; flip?: boolean; jump?: number; meow?: number; rest?: boolean; onTap?: () => void; big?: boolean
+}) {
+  const [hop, setHop] = useState(0)
+  const [mw, setMw] = useState(0)
+  const seen = useRef(life.tick)
+  useEffect(() => {
+    if (life.tick === seen.current) return
+    seen.current = life.tick
+    if (life.heart) { setHop(h => h + 1); setMw(n => n + 1) }
+    else if (life.act === 'hop') setHop(h => h + 1)
+    else if (life.act === 'sound') setMw(n => n + 1)
+  }, [life.tick, life.heart, life.act])
+  const [lie, setLie] = useState<'' | 'uzan' | 'uyu'>('')
+  useEffect(() => {
+    if (!rest || !life.sleep) { setLie(''); return undefined }
+    setLie('uzan')
+    const t = window.setTimeout(() => setLie('uyu'), 8000)
+    return () => window.clearTimeout(t)
+  }, [rest, life.sleep])
+  const p: LunaPose = pose ?? (lie || 'otur')
+  return (
+    <LunaRig size={size} pose={p} flip={flip} hop={hop} meow={mw + meow} jump={jump} label={`${m.name ?? m.label}. Dokun, sevinsin.`}
+      onTap={() => { life.tap(); lunaMeow(); onTap?.() }}>
+      {life.heart && <img className="kd-heartup" src={IMG(m.heartImg)} alt="" style={{ position: 'absolute', left: '42%', top: '-10%', width: '28%', pointerEvents: 'none' }} />}
+      {life.sound && p === 'otur' && (
+        <span className="kd-bubble kd-f" style={{ position: 'absolute', left: '78%', top: big ? '-4%' : '-16%', padding: '6px 12px', borderRadius: '16px 16px 16px 4px', background: '#FFFFFF', color: '#2A1838', fontSize: big ? 22 : 17, whiteSpace: 'nowrap', boxShadow: '0 8px 16px -8px rgba(60,30,90,.5)', zIndex: 2, pointerEvents: 'none' }}>{m.sound}</span>
+      )}
+    </LunaRig>
+  )
+}
+// Kutlamada Luna sevinçle zıplar (2,3 sn'de bir)
+function LunaCheer({ m, size }: { m: Mascot; size: number }) {
+  const [j, setJ] = useState(0)
+  const [mw, setMw] = useState(0)
+  useEffect(() => {
+    let n = 0
+    const t0 = window.setTimeout(() => setJ(++n), 500)
+    const iv = window.setInterval(() => setJ(++n), 2300)
+    return () => { window.clearTimeout(t0); window.clearInterval(iv) }
+  }, [])
+  return <LunaRig size={size} pose="otur" jump={j} meow={mw} label={`${m.name ?? m.label} seviniyor`} onTap={() => { lunaMeow(); setMw(x => x + 1) }} />
+}
+
 // Haritada maskotun ara sıra yaptıkları (oyuncak geçer, köşeden bakar, tırnak/dalga)
 function MapActs({ m, life, orca }: { m: Mascot; life: Life; orca: boolean }) {
   if (!life.act || life.act === 'hop' || life.act === 'sound') return null
@@ -1085,6 +1140,11 @@ const FOREST_CSS = `
 .kf-dock{position:fixed;z-index:20;left:14px;bottom:14px;display:flex;gap:6px;padding:6px;border-radius:22px;background:rgba(255,253,244,.92);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(18,56,40,.22)}
 .kf-dock button{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:72px;padding:7px 8px 5px;border:0;border-radius:16px;background:none;color:#4f6352;font-size:11px;font-weight:800;cursor:pointer}
 .kf-dock button.main{background:#245e4a;color:#fff}
+.kf-nest{position:fixed;z-index:20;right:14px;bottom:14px;display:flex;align-items:center;gap:10px;padding:7px 16px 7px 7px;border:2px solid rgba(255,255,255,.9);border-radius:22px;background:rgba(255,253,244,.95);color:#245e4a;box-shadow:0 12px 28px rgba(20,57,40,.28);text-align:left;font:inherit;cursor:pointer;transition:transform .18s}
+@media (hover:hover){.kf-nest:hover{transform:translateY(-3px) rotate(-1deg)}}
+.kf-nesti{display:grid;place-items:center;width:54px;height:54px;border-radius:16px;color:#5d432d;background:#e9f0cc}
+.kf-nest strong{display:block;font:600 20px/1.1 'Fredoka',sans-serif}
+.kf-nest small{display:block;margin-top:2px;color:#69796d;font-size:11px;font-weight:800}
 .kf-dock .due{position:absolute;margin:-4px 0 0 30px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#e97855;color:#fff;font-size:11px;line-height:20px}
 @keyframes kfbreathe{50%{transform:scale(1.07)}}
 @keyframes kfwob{0%,100%{transform:rotate(0)}6%{transform:rotate(-1.4deg)}12%{transform:rotate(1.4deg)}18%{transform:rotate(-.8deg)}24%{transform:rotate(0)}}
@@ -1182,9 +1242,10 @@ const LockIcon = () => <svg width="26" height="26" viewBox="0 0 24 24" fill="non
 // Haritadaki bir ünite: future = çocuk henüz göremez (yalnızca öğretmen önizlemesinde, kilitli)
 interface MapNode { t: KidsTopic; inf: UInfo; future: boolean }
 
-function KidsHome({ childName, m, life, nodes, current, counts, preview, showMemory, dueCount, homeScroll, onBrain, onMemory, onTopic, onNest, onExit }: {
+function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = false, showMemory, dueCount, homeScroll, onBrain, onMemory, onTopic, onNest, onExit }: {
   childName: string; m: Mascot; life: Life; nodes: MapNode[]; current: { t: KidsTopic; inf: UInfo } | null
   counts: Counts; preview: boolean; showMemory: boolean; dueCount: number; homeScroll: { current: number }
+  hold?: boolean   // üstte sürpriz/kutlama ekranı açık: Luna yürümeye başlamaz
   onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
   const happy = happinessOf(counts.total)
@@ -1230,8 +1291,96 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
   const edge = W > imgW ? { WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)', maskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)' } : {}
   const grow = m.mapScale ?? GROW[stageOf(counts.trophies)]
   const ms = Math.round(74 * grow)
+  // ── Luna (P44): açık ünitenin yanında oturur; yeni ünite açılınca bir
+  // önceki ünitenin yanından YÜRÜYEREK gelir (yön değişince döner).
+  const luna = m.rig === 'luna'
+  const lH = Math.round(ms * 1.5)                  // oturan Luna'nın boyu
+  const lW = Math.round(lH * LUNA_RATIO)
+  const lunaSpot = (i: number): Pt => {
+    const p = slot(i)
+    const ns = i === curIdx ? p.size + 12 : p.size
+    return { x: p.x > W / 2 ? p.x - ns / 2 - 6 - lW : p.x + ns / 2 + 6, y: p.y + ns * 0.3 - lH }
+  }
+  const lunaKey = `nc_luna_at_${area}`
+  // Luna'nın en son oturduğu ünite (cihazda; öğretmen önizlemesinde kaydedilmez)
+  const [lunaFrom, setLunaFrom] = useState<number>(() => {
+    if (!luna || preview || curIdx < 0) return -1
+    try {
+      const id = localStorage.getItem(lunaKey)
+      const i = id ? nodes.findIndex(n => n.t.id === id) : -1
+      return i >= 0 && i < curIdx ? i : -1
+    } catch { return -1 }
+  })
+  const [walk, setWalk] = useState<{ a: Pt; b: Pt } | null>(null)
+  const lunaEl = useRef<HTMLDivElement>(null)
+  const lastCur = useRef(curIdx)
+  useEffect(() => {
+    if (!luna || preview || curIdx < 0) return undefined
+    let from = lunaFrom
+    if (from < 0 && lastCur.current >= 0 && curIdx > lastCur.current) { from = lastCur.current; setLunaFrom(from) }
+    lastCur.current = curIdx
+    if (hold || from < 0) return undefined
+    try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* kayıt yoksa her seferinde oturur */ }
+    const t = window.setTimeout(() => setWalk({ a: lunaSpot(from), b: lunaSpot(curIdx) }), 700)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [luna, preview, hold, curIdx])
+  useEffect(() => {
+    if (!luna || preview || hold || curIdx < 0 || lunaFrom >= 0) return
+    try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* yok */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [luna, preview, hold, curIdx])
+  useEffect(() => {
+    if (!walk) return undefined
+    const { a, b } = walk
+    const dist = Math.hypot(b.x - a.x, b.y - a.y)
+    const dur = Math.min(4500, Math.max(1200, (dist / 120) * 1000))
+    const t0 = performance.now()
+    let raf = 0
+    const step = (t: number) => {
+      const f = Math.min(1, (t - t0) / dur)
+      const el = lunaEl.current
+      if (el) { el.style.left = `${a.x + (b.x - a.x) * f}px`; el.style.top = `${a.y + (b.y - a.y) * f}px` }
+      if (f < 1) raf = requestAnimationFrame(step)
+      else { setWalk(null); setLunaFrom(-1) }
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [walk])
+  // Öğretmen önizlemesi: bütün hâller
+  const [lPose, setLPose] = useState<LunaPose | undefined>(undefined)
+  const [lJump, setLJump] = useState(0)
+  const [lMeow, setLMeow] = useState(0)
+  const lunaCmd = (c: LunaCmd) => {
+    if (c === 'zipla') { setLPose(undefined); setLJump(j => j + 1) }
+    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
+    else if (c === 'yuru') {
+      if (curIdx < 0 || walk) return
+      setLPose(undefined)
+      const b = lunaSpot(curIdx)
+      const a = curIdx > 0 ? lunaSpot(curIdx - 1) : { x: b.x + (b.x > W / 2 ? -220 : 220), y: b.y }
+      setWalk({ a, b })
+    } else setLPose(c === 'otur' ? undefined : c)
+  }
+
   let mascot: ReactNode = null
-  if (curIdx >= 0) {
+  if (luna && curIdx >= 0) {
+    const at = walk ? walk.a : lunaSpot(lunaFrom >= 0 ? lunaFrom : curIdx)
+    mascot = (
+      <div ref={lunaEl} style={{ position: 'absolute', zIndex: 5, left: at.x, top: at.y, width: lW, height: lH }}>
+        <LunaLive m={m} life={life} size={lH} pose={walk ? 'yuru' : lPose} flip={!!walk && walk.b.x < walk.a.x}
+          jump={lJump} meow={lMeow} onTap={() => setLPose(undefined)} />
+      </div>
+    )
+  } else if (luna) {
+    const p = slot(0)
+    mascot = (
+      <div className="kf-soon" style={{ left: p.x, top: p.y - 40 }}>
+        <LunaLive m={m} life={life} size={110} />
+        <span>Yakında yeni konular geliyor!</span>
+      </div>
+    )
+  } else if (curIdx >= 0) {
     const p = slot(curIdx)
     const ns = p.size + 12
     const left = p.x > W / 2
@@ -1306,11 +1455,17 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, showMem
         <span className="sn" aria-hidden="true">{sectionName(sec, area)}</span>
       </div>
 
-      {/* Sol alt: Yuva, My Brain, (atanmış kart varsa) Memory */}
+      {/* Sağ alt: Yuvam kartı (Figma Make, 1 Aralık) */}
+      <button type="button" className="kf-nest" onClick={onNest}>
+        <span className="kf-nesti"><TreeHouseIcon size={40} /></span>
+        <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : 'Kedi evine git'}</small></span>
+      </button>
+
+      {/* Öğretmen önizlemesi: Luna'nın bütün hâlleri (çocuk görmez) */}
+      <LunaPreviewBar on={preview && luna} cmds={['otur', 'yuru', 'zipla', 'miyav', 'uzan', 'uyu']} active={walk ? 'yuru' : lPose ?? 'otur'} onCmd={lunaCmd} style={{ bottom: W < 700 ? 96 : 14 }} />
+
+      {/* Sol alt: My Brain, (atanmış kart varsa) Memory */}
       <nav className="kf-dock" aria-label="Hızlı erişim">
-        <button type="button" className="main" onClick={onNest}>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M3 11 12 4l9 7v10h-6v-6h-6v6H3V11Z" /></svg>Yuva
-        </button>
         <button type="button" onClick={onBrain}>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M9.5 5.2a3.8 3.8 0 0 0-6 3.1v.5a4 4 0 0 0-1.2 6.8A4 4 0 0 0 6 21.4c1.6 0 3-.9 3.7-2.2V5.5m4.6-.3a3.8 3.8 0 0 1 6 3.1v.5a4 4 0 0 1 1.2 6.8 4 4 0 0 1-3.7 5.8c-1.6 0-3-.9-3.7-2.2V5.5" /></svg>My Brain
         </button>
@@ -1426,75 +1581,142 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Yuva: maskotun kazandıkları, mutluluk, büyüme, sürpriz misafir
+// YUVA (3B, 1 Aralık): Figma Make'teki "Yuvam" – ormanın üstünde çerçeveli
+// ağaç ev odası (resim: public/kids/nest-forest.webp, 1536×1024). Kazanılan
+// eşyalar odadaki SABİT YERLERE dizilir (1. eşya 1. yere…); kazanılmamış yer
+// boş durur (gri/soluk hâl yok). Eşyaya dokununca İngilizce adı söylenir ve
+// kısa süre 🔊 etiketiyle görünür (ezber/soru yok). Kedi kilimin ortasında,
+// boyu maskot tablosundan. Öztuğ: deniz kabuğu evinin içi resmi gelene kadar
+// sualtı zemini YER TUTUCU.
 // ═══════════════════════════════════════════════════════════════════════════
-function NestPage({ theme, m, life, counts, happy, onBack }: { theme: KTheme; m: Mascot; life: Life; counts: Counts; happy: number; onBack: () => void }) {
-  const stage = stageOf(counts.trophies)
-  const [guest] = useState(() => (Math.random() < 0.4 ? m.guests[Math.floor(Math.random() * m.guests.length)] : null))
-  const [wiggle, setWiggle] = useState<string | null>(null)
-  const orca = m.base === 'orca'
-  const size = Math.round(190 * (m.nestScale ?? STAGE_SCALE[stage]))
-  const [said, setSaid] = useState<string | null>(null)
+const NEST_IMG = '/kids/nest-forest.webp'
+// Odadaki eşya yerleri: [% x (orta), % y (eşyanın oturduğu çizgi), % genişlik]
+const NEST_SLOTS: [number, number, number][] = [
+  [42, 34.5, 8], [77, 82, 10], [84, 28.5, 7.5], [23, 82, 10], [58, 34.5, 8],
+  [84, 42.5, 7.5], [11, 70, 9], [67, 93, 10], [33, 94, 10], [92, 90, 9],
+]
+// Türkçe -nın/-nin/-nun/-nün (Luna → Luna'nın)
+function genitive(name: string): string {
+  const low = name.toLocaleLowerCase('tr')
+  const vow = low.match(/[aeıioöuü](?=[^aeıioöuü]*$)/)?.[0] ?? 'a'
+  const suf = 'aı'.includes(vow) ? 'ın' : 'ei'.includes(vow) ? 'in' : 'ou'.includes(vow) ? 'un' : 'ün'
+  return `${name}'${/[aeıioöuü]$/.test(low) ? 'n' : ''}${suf}`
+}
+const NEST_CSS = `
+.kn{position:relative;min-height:100dvh;overflow:hidden;font-family:'Nunito',system-ui,sans-serif;color:#183a3a}
+.kn-head{position:relative;z-index:3;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px;width:min(calc(100% - 40px),1200px);margin:0 auto;padding-top:14px}
+.kn-title{display:flex;align-items:center;gap:10px;color:#fffaf0;text-shadow:0 2px 3px rgba(10,35,22,.75),0 0 14px rgba(10,35,22,.55);min-width:0}
+.kn-ticon{display:grid;place-items:center;flex:none;width:56px;height:56px;border:2px solid rgba(255,255,255,.82);border-radius:17px;color:#5d432d;background:rgba(255,250,232,.95);box-shadow:0 7px 18px rgba(28,57,37,.2)}
+.kn-title small{display:block;color:#ffe7a6;font-size:11px;font-weight:800;letter-spacing:.12em}
+.kn-title h1{margin:0;font:600 clamp(30px,4vw,42px)/1 'Fredoka',sans-serif}
+.kn-count{display:flex;align-items:center;gap:7px;padding:9px 14px 7px;border:2px solid rgba(255,255,255,.72);border-radius:18px;background:#fffaf0;box-shadow:0 8px 20px rgba(58,39,25,.16);white-space:nowrap}
+.kn-count strong{font:600 23px/1 'Fredoka',sans-serif}.kn-count span{color:#718077;font-size:11px;font-weight:800}
+.kn-count img{width:22px;height:22px}
+.kn-stage{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;padding:12px 20px 18px}
+.kn-room{position:relative;width:min(100%,1200px,calc((100dvh - 118px) * 1.5));aspect-ratio:3/2;border:7px solid rgba(104,68,40,.94);border-radius:40px;overflow:hidden;background:#c98d52 center/cover no-repeat;box-shadow:0 0 0 3px rgba(239,203,140,.72),0 22px 55px rgba(42,30,21,.4)}
+.kn-hint{position:absolute;z-index:2;pointer-events:none;top:6%;left:50%;max-width:min(46%,420px);padding:10px 18px 8px;border:2px solid rgba(100,64,37,.14);border-radius:18px;background:#fff8e5;color:#5f4939;box-shadow:0 8px 18px rgba(70,39,20,.15);font-size:clamp(12px,1.25vw,15px);font-weight:700;text-align:center;transform:translateX(-50%) rotate(-1deg)}
+.kn-hint b{display:block}
+.kn-hint.out{display:none}
+.kn-item{position:absolute;z-index:3;padding:0;border:0;background:none;cursor:pointer;transform:translate(-50%,-100%);transition:transform .18s,filter .18s}
+.kn-item img{display:block;width:100%;filter:drop-shadow(0 6px 4px rgba(60,38,24,.28))}
+.kn-item.sel{z-index:6;transform:translate(-50%,-100%) translateY(-6px) scale(1.06)}
+@media (hover:hover){.kn-item:hover{transform:translate(-50%,-100%) translateY(-4px)}}
+.kn-n{position:absolute;right:-6px;top:-6px;padding:1px 7px;border-radius:99px;background:#795037;color:#fff8e7;font:700 12px 'Nunito',sans-serif}
+.kn-lbl{position:absolute;z-index:7;left:50%;top:calc(100% + 4px);display:flex;align-items:center;gap:6px;width:max-content;padding:7px 12px 6px;border:2px solid #e8d7b9;border-radius:99px;background:#fffaf0;color:#245e4a;font:600 clamp(13px,1.3vw,16px)/1 'Fredoka',sans-serif;box-shadow:0 7px 15px rgba(68,42,25,.2);transform:translateX(-50%);white-space:nowrap}
+.kn-cat{position:absolute;z-index:4;left:50%;bottom:6%;display:flex;flex-direction:column;align-items:center;transform:translateX(-50%)}
+.kn-cname{margin-top:-6px;padding:6px 15px 5px;border-radius:99px;background:#795037;color:#fff8e7;font:600 15px/1 'Fredoka',sans-serif;white-space:nowrap}
+.kn-cname small{display:block;margin-top:2px;font:700 10px 'Nunito',sans-serif;opacity:.8;text-align:center}
+.kn-guest{position:absolute;z-index:3;left:8%;bottom:8%;width:8%}
+.kn-guest img{width:100%}
+.kn-title small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:640px){.kn-head{gap:8px;width:calc(100% - 20px)}.kn-title h1{font-size:28px}.kn-count{padding:6px 9px 5px;gap:4px}.kn-count strong{font-size:18px}.kn-count span{display:none}.kn-count img{width:18px;height:18px}.kn-ticon{width:46px;height:46px}.kn-ticon svg{width:34px;height:34px}.kn-stage{padding:10px 10px 16px}.kn-room{border-width:5px;border-radius:24px}.kn-room .kn-hint{display:none}.kn-hint.out{display:block;position:static;max-width:none;margin:0 auto 10px;transform:none}.kn-cname{font-size:13px}}
+`
+export function TreeHouseIcon({ size = 43 }: { size?: number }) {
   return (
-    <div className="kd" style={{ background: theme.nestBg, color: theme.ink }}>
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <path d="M12 57h40M22 57V35h21v22M17 35l15-14 16 14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.5" />
+      <path d="M29 57V44h8v13M12 22c-5-9 9-16 15-8 4-10 20-8 20 3 10-1 11 13 2 15H15c-8 0-10-9-3-10Z" fill="#78a863" stroke="currentColor" strokeLinejoin="round" strokeWidth="2.5" />
+      <path d="M25 35h15" stroke="#fff7d6" strokeLinecap="round" strokeWidth="3" />
+    </svg>
+  )
+}
+function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; life: Life; counts: Counts; preview?: boolean; onBack: () => void }) {
+  const luna = m.rig === 'luna'
+  const [boxW, boxRef] = useBoxWidth<HTMLDivElement>()
+  const [lPose, setLPose] = useState<LunaPose | undefined>(undefined)
+  const [lJump, setLJump] = useState(0)
+  const [lMeow, setLMeow] = useState(0)
+  const lunaCmd = (c: LunaCmd) => {
+    if (c === 'zipla') { setLPose(undefined); setLJump(j => j + 1) }
+    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
+    else setLPose(c === 'otur' || c === 'yuru' ? undefined : c)
+  }
+  const ocean = useOcean()
+  const stage = stageOf(counts.trophies)
+  const [guest] = useState(() => (Math.random() < 0.3 ? m.guests[Math.floor(Math.random() * m.guests.length)] : null))
+  const [sel, setSel] = useState<number | null>(null)
+  const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const owner = m.name ? genitive(m.name) : m.of
+  const catW = Math.round((luna ? 24 : 20) * (m.nestScale ?? STAGE_SCALE[stage]))   // odanın genişliğine göre %
+  const hintText = counts.total > 0
+    ? <>Kazandığın eşyalar burada seni bekliyor.<b>Adını duymak için birine dokun!</b></>
+    : <>Henüz eşya yok.<b>Ünitenin bütün duraklarını bitir, {(m.name ?? m.label).trim()} için hediye kazan!</b></>
+  const tap = (i: number, en?: string) => {
+    life.tap()
+    if (en) sayEn(en, 0.85)
+    setSel(i)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setSel(s => (s === i ? null : s)), 2200)
+  }
+  return (
+    <div className="kd kf kn">
       <KidsStyle />
-      <div className="kd-wrap" style={{ padding: '18px 18px 40px', display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 760 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <RoundBack onClick={onBack} label="Panele dön" />
-          <h1 className="kd-f" style={{ fontSize: 30, fontWeight: 700 }}>{m.of} yuvası</h1>
+      <ForestStyle />
+      <style>{NEST_CSS}</style>
+      <div className="kf-bg" aria-hidden="true" />
+      <header className="kn-head">
+        <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+        </button>
+        <div className="kn-title">
+          <span className="kn-ticon"><TreeHouseIcon /></span>
+          <span style={{ minWidth: 0 }}><small>{owner.toLocaleUpperCase('tr')} {ocean ? 'DENİZ EVİ' : 'AĞAÇ EVİ'}</small><h1>Yuvam</h1></span>
         </div>
-
-        <div style={{ position: 'relative', minHeight: 330, borderRadius: 34, overflow: 'hidden', background: orca ? 'linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,0))' : 'linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.25))', boxShadow: `inset 0 0 0 3px rgba(255,255,255,.6)` }}>
-          <img className="kd-drift" src={IMG('cloud')} alt="" style={{ position: 'absolute', left: '38%', top: 14, width: 84, opacity: 0.9 }} />
-          <img src={IMG(theme.deco[2])} alt="" style={{ position: 'absolute', right: '5%', top: 24, width: 96 }} />
-          <img src={IMG(theme.deco[1])} alt="" style={{ position: 'absolute', left: '4%', bottom: 26, width: 76 }} />
-          <img className="kd-twinkle" src={IMG(theme.deco[0])} alt="" style={{ position: 'absolute', right: '18%', bottom: 40, width: 40 }} />
-          {counts.trophies > 0 && (
-            <div style={{ position: 'absolute', left: 16, top: 16, display: 'flex', gap: 2 }}>
-              {Array.from({ length: Math.min(counts.trophies, 6) }, (_, i) => <img key={i} src={IMG('trophy')} alt="" style={{ width: 34 }} />)}
-            </div>
-          )}
-          <div style={{ position: 'absolute', left: '50%', bottom: 40, transform: 'translateX(-50%)', width: size }}>
-            <MascotBtn m={m} life={life} style={{ width: size }} big />
-          </div>
-          {guest && (
-            <div className="kd-fade" style={{ position: 'absolute', right: '8%', bottom: 46, width: 74, animationDelay: '1.2s' }}>
-              <img className="kd-bob" src={IMG(guest.img)} alt={guest.name} style={{ width: 74 }} />
-              <span className="kd-bubble kd-f" style={{ position: 'absolute', right: '70%', top: -30, padding: '5px 10px', borderRadius: '14px 14px 4px 14px', background: '#FFFFFF', fontSize: 15, whiteSpace: 'nowrap', animationDelay: '1.6s', animationDuration: '3.2s' }}>Merhaba!</span>
-            </div>
-          )}
-          <div style={{ position: 'absolute', left: '50%', bottom: 10, transform: 'translateX(-50%)', padding: '4px 14px', borderRadius: 999, background: 'rgba(255,255,255,.9)', fontSize: 14, fontWeight: 800, whiteSpace: 'nowrap' }}>{m.stageName ?? m.stages[stage]}</div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 16px', borderRadius: 22, background: 'rgba(255,255,255,.85)' }}>
-          <span className="kd-f" style={{ fontSize: 18 }}>Mutluluk</span>
-          <Hearts n={happy} img={m.heartImg} />
-          <span style={{ fontSize: 14, fontWeight: 800, color: theme.sub }}>{happyText(happy)}</span>
-        </div>
-
-        <div style={{ padding: 18, borderRadius: 30, background: '#FFFFFF', boxShadow: `0 18px 36px -20px ${theme.shadow}`, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2 className="kd-f" style={{ fontSize: 22 }}>Topladıkların</h2>
-          {counts.total === 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Ünitenin bütün duraklarını bitir, {m.to.toLocaleLowerCase('tr')} hediye kazan!</p>}
-          {counts.total > 0 && <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: theme.sub }}>Bir eşyaya dokun, İngilizce adını duy.</p>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 10 }}>
-            {m.rewards.map((r, ri) => {
-              const k = r.img
-              const n = counts.per[ri] ?? 0
-              if (n === 0) return null   // yuvada yalnızca kazanılmış hediyeler (gri/soluk hali yok)
-              // Dokununca İngilizce adı söylenir ve kısa süre görünür (ezber/soru yok – 1 Aralık)
-              return (
-                <button key={k + ri} className="kd-lift kd-tap" disabled={n === 0} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}: ${n}`}
-                  onClick={() => { setWiggle(k); life.tap(); if (r.en) { sayEn(r.en, 0.85); setSaid(k) } window.setTimeout(() => { setWiggle(w => (w === k ? null : w)); setSaid(s => (s === k ? null : s)) }, 1800) }}
-                  style={{ position: 'relative', aspectRatio: '1', borderRadius: 20, background: theme.page, border: `2px solid ${theme.accentSoft}`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6 }}>
-                  <img className={wiggle === k ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" style={{ width: '56%', filter: n ? 'none' : 'grayscale(1)', opacity: n ? 1 : 0.3 }} />
-                  <span style={{ fontSize: 13, fontWeight: 800, color: said === k ? theme.accent : theme.sub, textAlign: 'center', lineHeight: 1.1 }}>{said === k && r.en ? `🔊 ${r.en}` : r.name}</span>
-                  {n > 0 && <span style={{ position: 'absolute', top: 6, right: 8, padding: '1px 7px', borderRadius: 999, background: theme.accent, color: '#FFFFFF', fontSize: 12, fontWeight: 800 }}>×{n}</span>}
-                </button>
-              )
-            })}
+        <span style={{ display: 'flex', gap: 8 }}>
+          {counts.trophies > 0 && <span className="kn-count" aria-label={`${counts.trophies} kupa`}><img src={IMG('trophy')} alt="" /><strong>{counts.trophies}</strong></span>}
+          <span className="kn-count" aria-label={`${counts.total} eşya`}><HeartIcon on /><strong>{counts.total}</strong><span>eşya</span></span>
+        </span>
+      </header>
+      <div className="kn-stage">
+        <p className="kn-hint out">{hintText}</p>
+        <div className="kn-room" style={{ backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
+          <p className="kn-hint">{hintText}</p>
+          {m.rewards.map((r, ri) => {
+            const n = counts.per[ri] ?? 0
+            if (n === 0) return null
+            const [x, y, w] = NEST_SLOTS[ri % NEST_SLOTS.length]
+            return (
+              <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '')} style={{ left: `${x}%`, top: `${y}%`, width: `${w}%` }}
+                onClick={() => tap(ri, r.en)} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}`}>
+                <img className={sel === ri ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" draggable={false} />
+                {n > 1 && <span className="kn-n">×{n}</span>}
+                {sel === ri && <span className="kn-lbl">{KS_SPK}{r.en || r.name}</span>}
+              </button>
+            )
+          })}
+          {guest && <div className="kn-guest kd-fade" style={{ animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
+          <div className="kn-cat" style={{ width: `${catW}%` }} ref={luna ? boxRef : undefined}>
+            {luna
+              ? (boxW > 0
+                ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
+                : <div style={{ width: '100%', aspectRatio: String(LUNA_RATIO) }} />)
+              : <MascotBtn m={m} life={life} style={{ width: '100%' }} big />}
+            <span className="kn-cname">{m.name ?? m.label}{m.stageName && <small>{m.stageName}</small>}</span>
           </div>
         </div>
       </div>
+      <LunaPreviewBar on={preview && luna} cmds={['otur', 'zipla', 'miyav', 'uzan', 'uyu']} active={lPose ?? 'otur'} onCmd={lunaCmd} style={{ bottom: 10 }} />
     </div>
   )
 }
@@ -1550,7 +1772,9 @@ function FinaleScreen({ theme, m, topic, grewTo, onNest, onClose }: { theme: KTh
       <img className="kd-twinkle" src={IMG('party')} alt="" style={{ position: 'absolute', left: '8%', top: '12%', width: 84 }} />
       <img className="kd-twinkle" src={IMG('party')} alt="" style={{ position: 'absolute', right: '8%', top: '16%', width: 76, transform: 'scaleX(-1)', animationDelay: '.6s' }} />
       <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 6 }}>
-        <img className="kd-popin" src={IMG(m.happy)} alt="" style={{ width: 96, height: 96, animationDelay: '.25s' }} />
+        {m.rig === 'luna'
+          ? <span className="kd-popin" style={{ display: 'block', animationDelay: '.25s', marginRight: 8 }}><LunaCheer m={m} size={150} /></span>
+          : <img className="kd-popin" src={IMG(m.happy)} alt="" style={{ width: 96, height: 96, animationDelay: '.25s' }} />}
         <img className="kd-popin" src={IMG('trophy')} alt="" style={{ width: 170, height: 170, filter: 'drop-shadow(0 20px 24px rgba(90,40,10,.3))' }} />
       </div>
       <h2 className="kd-f" style={{ position: 'relative', fontSize: 40, fontWeight: 700 }}>Konu tamam!</h2>
@@ -2908,7 +3132,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   )
 
   if (nav.nest) {
-    return pokeRoot(<NestPage theme={theme} m={m} life={life} counts={counts} happy={happinessOf(counts.total)} onBack={back} />)
+    return pokeRoot(<NestPage m={m} life={life} counts={counts} preview={!persist} onBack={back} />)
   }
   if (topic && tInf) {
     return pokeRoot(
@@ -2922,7 +3146,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   }
   return pokeRoot(
     <>
-      <KidsHome childName={childName} m={m} life={life} nodes={nodes} current={current} counts={counts} preview={!persist}
+      <KidsHome childName={childName} m={m} life={life} nodes={nodes} current={current} counts={counts} preview={!persist} hold={showSurprise || !!finaleTopic}
         showMemory={showMemory} dueCount={unut.dueCount} homeScroll={homeScroll}
         onBrain={onBrain} onMemory={onMemory} onExit={onExit}
         onTopic={id => open({ topic: id, card: null, nest: false })}
