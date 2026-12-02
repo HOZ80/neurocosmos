@@ -41,8 +41,10 @@ import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } fr
 import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
 import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './dictationCheck'
 import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsStore'
-import { LunaRig, LunaPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
-import type { LunaPose, LunaCmd } from './Luna'
+import { LunaRig, RigPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
+import type { LunaPose } from './Luna'
+import { OrkaRig, orkaSqueak, ORKA_RATIO } from './Orka'
+import type { OrkaPose } from './Orka'
 
 // ── Veri biçimleri ───────────────────────────────────────────────────────────
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
@@ -190,7 +192,7 @@ interface Mascot {
   // Maskot sayfasından gelen o anki hâl (KidsArea doldurur)
   stageName?: string; mapScale?: number; nestScale?: number
   name?: string   // maskotun adı (Ömür'ün kedisi: Luna – 1 Aralık)
-  rig?: 'luna'    // parçalı, canlı maskot (P44): maskot tablosunun "gorsel" sütununda "luna"
+  rig?: 'luna' | 'orka'   // parçalı, canlı maskot (P44 Luna, P45 orka): maskot tablosunun "gorsel" sütununda "luna" / "orka"
 }
 const MASCOTS: Record<ChildArea, Mascot> = {
   child_omur: {
@@ -365,9 +367,9 @@ export const DEFAULT_MASCOT_ROWS: KMascotRow[] = [
   { cocuk: 'omur', sira: 4, evre: 'yavru', hal: '2', kiyafet: 'atkı', kupa: 6, boyut: 82, gorsel: 'luna', ad: 'Atkılı yavru' },
   { cocuk: 'omur', sira: 5, evre: 'yavru', hal: '3', kiyafet: '', kupa: 8, boyut: 92, gorsel: 'luna', ad: 'Büyük yavru' },
   { cocuk: 'omur', sira: 6, evre: 'yavru', hal: '3', kiyafet: 'atkı', kupa: 10, boyut: 92, gorsel: 'luna', ad: 'Atkılı büyük yavru' },
-  { cocuk: 'oztug', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: '', ad: 'Yeni doğmuş orka' },
-  { cocuk: 'oztug', sira: 2, evre: 'yavru', hal: '2', kiyafet: '', kupa: 2, boyut: 86, gorsel: '', ad: 'Yavru orka' },
-  { cocuk: 'oztug', sira: 3, evre: 'genç', hal: '1', kiyafet: '', kupa: 4, boyut: 100, gorsel: '', ad: 'Genç orka' },
+  { cocuk: 'oztug', sira: 1, evre: 'yavru', hal: '1', kiyafet: '', kupa: 0, boyut: 72, gorsel: 'orka', ad: 'Yeni doğmuş orka' },
+  { cocuk: 'oztug', sira: 2, evre: 'yavru', hal: '2', kiyafet: '', kupa: 2, boyut: 86, gorsel: 'orka', ad: 'Yavru orka' },
+  { cocuk: 'oztug', sira: 3, evre: 'genç', hal: '1', kiyafet: '', kupa: 4, boyut: 100, gorsel: 'orka', ad: 'Genç orka' },
 ]
 export const DEFAULT_GIFT_ROWS: KGiftRow[] = [
   { cocuk: 'omur', sira: 1, ad: 'Yün yumağı', en: 'a ball of yarn', gorsel: 'yarn' },
@@ -406,7 +408,8 @@ function withStage(m: Mascot, rows: KMascotRow[], trophies: number): Mascot {
   const img = row.gorsel.trim()
   // "luna": parçalı Luna seti (boy yine bu satırdan); atkılı satırlar atkı
   // çizimi gelene kadar atkısız görünür. Öteki ekranlar eski görselle kalır.
-  if (normTr(img) === 'luna') return { ...m, rig: 'luna', stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
+  const key = normTr(img)
+  if (key === 'luna' || key === 'orka') return { ...m, rig: key, stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
   return { ...m, rig: undefined, base: img || m.base, happy: img || m.happy, play: img || m.play, stageName: row.ad || undefined, nestScale: pct, mapScale: Math.max(0.9, pct * 1.25) }
 }
 
@@ -890,6 +893,61 @@ function LunaCheer({ m, size }: { m: Mascot; size: number }) {
   return <LunaRig size={size} pose="otur" jump={j} meow={mw} label={`${m.name ?? m.label} seviniyor`} onTap={() => { lunaMeow(); setMw(x => x + 1) }} />
 }
 
+// Orkayı maskotun "yaşam" saatine bağlar (P45): dokununca geniş güler, zıplar,
+// "ıık" sesi + kalp; kendi kendine ara sıra sevinir ya da balon çıkarır.
+// Yuvada (rest): bir süre dokunulmazsa yan dönüp UYUR; dokununca uyanıp sevinir.
+// Haritada hep önden süzülür (yeni üniteye giderken yandan yüzer).
+function OrkaLive({ m, life, size, pose, flip, jump = 0, hop = 0, rest = false, onTap, big }: {
+  m: Mascot; life: Life; size: number; pose?: OrkaPose; flip?: boolean; jump?: number; hop?: number; rest?: boolean; onTap?: () => void; big?: boolean
+}) {
+  const [hp, setHp] = useState(0)
+  const seen = useRef(life.tick)
+  useEffect(() => {
+    if (life.tick === seen.current) return
+    seen.current = life.tick
+    if (life.heart || life.act === 'hop') setHp(h => h + 1)
+  }, [life.tick, life.heart, life.act])
+  const p: OrkaPose = pose ?? (rest && life.sleep ? 'uyu' : 'on')
+  return (
+    <OrkaRig size={size} pose={p} flip={flip} hop={hp + hop} jump={jump} label={`${m.name ?? m.label}. Dokun, sevinsin.`}
+      onTap={() => { life.tap(); orkaSqueak(); onTap?.() }}>
+      {life.heart && <img className="kd-heartup" src={IMG(m.heartImg)} alt="" style={{ position: 'absolute', left: '36%', top: '-12%', width: '32%', pointerEvents: 'none' }} />}
+      {life.sound && p === 'on' && (
+        <span className="kd-bubble kd-f" style={{ position: 'absolute', left: '74%', top: big ? '-2%' : '-12%', padding: '6px 12px', borderRadius: '16px 16px 16px 4px', background: '#FFFFFF', color: '#123A52', fontSize: big ? 22 : 17, whiteSpace: 'nowrap', boxShadow: '0 8px 16px -8px rgba(20,60,90,.5)', zIndex: 2, pointerEvents: 'none' }}>{m.sound}</span>
+      )}
+    </OrkaRig>
+  )
+}
+// Kutlamada orka sevinçle sıçrar (2,4 sn'de bir; su damlaları + halka)
+function OrkaCheer({ m, size }: { m: Mascot; size: number }) {
+  const [j, setJ] = useState(0)
+  const [h, setH] = useState(0)
+  useEffect(() => {
+    let n = 0
+    const t0 = window.setTimeout(() => setJ(++n), 500)
+    const iv = window.setInterval(() => setJ(++n), 2400)
+    return () => { window.clearTimeout(t0); window.clearInterval(iv) }
+  }, [])
+  return <OrkaRig size={size} pose="on" jump={j} hop={h} label={`${m.name ?? m.label} seviniyor`} onTap={() => { orkaSqueak(); setH(x => x + 1) }} />
+}
+
+// Ünite sayfası ve durak ekranlarındaki maskot resmi (P45): canlı maskot varsa
+// Luna oturur / orka süzülür (kendi kendine nefes, göz kırpma), dokununca sevinir;
+// yoksa eski resim. Kutusunu doldurur (kare kutu varsayılır).
+function PetFigure({ m, fill = 1 }: { m: Mascot; fill?: number }) {
+  const [hp, setHp] = useState(0)
+  const [w, ref] = useBoxWidth<HTMLDivElement>()
+  if (!m.rig) return <img src={IMG(m.base)} alt="" />
+  const box: CSSProperties = { width: '100%', height: '100%', display: 'grid', placeItems: 'center' }
+  return (
+    <div ref={ref} style={box}>
+      {w > 0 && (m.rig === 'luna'
+        ? <LunaRig size={Math.round(w * 0.95 * fill)} pose="otur" hop={hp} meow={hp} label={`${m.name ?? m.label}. Dokun, sevinsin.`} onTap={() => { lunaMeow(); setHp(x => x + 1) }} />
+        : <OrkaRig size={Math.round(w * fill)} pose="on" hop={hp} label={`${m.name ?? m.label}. Dokun, sevinsin.`} onTap={() => { orkaSqueak(); setHp(x => x + 1) }} />)}
+    </div>
+  )
+}
+
 // Haritada maskotun ara sıra yaptıkları (oyuncak geçer, köşeden bakar, tırnak/dalga)
 function MapActs({ m, life, orca }: { m: Mascot; life: Life; orca: boolean }) {
   if (!life.act || life.act === 'hop' || life.act === 'sound') return null
@@ -904,6 +962,7 @@ function MapActs({ m, life, orca }: { m: Mascot; life: Life; orca: boolean }) {
     )
   }
   if (life.act === 'peek') {
+    if (m.rig) return null   // canlı maskotun köşeden bakan resmi yok (P45)
     return <img aria-hidden="true" key={k} className="kd-peek" src={IMG(m.base)} alt="" style={{ position: 'absolute', right: 0, top: '42%', width: 96, zIndex: 6, pointerEvents: 'none' }} />
   }
   // scratch: kedi ekrana tırnak atar; orka dalga sıçratır
@@ -1291,20 +1350,24 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   const edge = W > imgW ? { WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)', maskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)' } : {}
   const grow = m.mapScale ?? GROW[stageOf(counts.trophies)]
   const ms = Math.round(74 * grow)
-  // ── Luna (P44): açık ünitenin yanında oturur; yeni ünite açılınca bir
-  // önceki ünitenin yanından YÜRÜYEREK gelir (yön değişince döner).
-  const luna = m.rig === 'luna'
-  const lH = Math.round(ms * 1.5)                  // oturan Luna'nın boyu
-  const lW = Math.round(lH * LUNA_RATIO)
+  // ── Canlı maskot (P44 Luna, P45 orka): açık ünitenin yanında durur; yeni
+  // ünite açılınca bir önceki ünitenin yanından Luna YÜRÜYEREK, orka YÜZEREK
+  // gelir (yön değişince döner).
+  const rig = m.rig
+  const luna = rig === 'luna'
+  const orka = rig === 'orka'
+  const lH = Math.round(ms * (orka ? 1.9 : 1.5))  // Luna: oturan boyu · orka: önden duran boyu
+  const lW = Math.round(lH * (orka ? ORKA_RATIO : LUNA_RATIO))
   const lunaSpot = (i: number): Pt => {
     const p = slot(i)
     const ns = i === curIdx ? p.size + 12 : p.size
-    return { x: p.x > W / 2 ? p.x - ns / 2 - 6 - lW : p.x + ns / 2 + 6, y: p.y + ns * 0.3 - lH }
+    const x = p.x > W / 2 ? p.x - ns / 2 - 6 - lW : p.x + ns / 2 + 6
+    return { x, y: orka ? p.y - lH * 0.55 : p.y + ns * 0.3 - lH }
   }
   const lunaKey = `nc_luna_at_${area}`
-  // Luna'nın en son oturduğu ünite (cihazda; öğretmen önizlemesinde kaydedilmez)
+  // Maskotun en son durduğu ünite (cihazda; öğretmen önizlemesinde kaydedilmez)
   const [lunaFrom, setLunaFrom] = useState<number>(() => {
-    if (!luna || preview || curIdx < 0) return -1
+    if (!rig || preview || curIdx < 0) return -1
     try {
       const id = localStorage.getItem(lunaKey)
       const i = id ? nodes.findIndex(n => n.t.id === id) : -1
@@ -1315,21 +1378,21 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   const lunaEl = useRef<HTMLDivElement>(null)
   const lastCur = useRef(curIdx)
   useEffect(() => {
-    if (!luna || preview || curIdx < 0) return undefined
+    if (!rig || preview || curIdx < 0) return undefined
     let from = lunaFrom
     if (from < 0 && lastCur.current >= 0 && curIdx > lastCur.current) { from = lastCur.current; setLunaFrom(from) }
     lastCur.current = curIdx
     if (hold || from < 0) return undefined
-    try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* kayıt yoksa her seferinde oturur */ }
+    try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* kayıt yoksa her seferinde durur */ }
     const t = window.setTimeout(() => setWalk({ a: lunaSpot(from), b: lunaSpot(curIdx) }), 700)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [luna, preview, hold, curIdx])
+  }, [rig, preview, hold, curIdx])
   useEffect(() => {
-    if (!luna || preview || hold || curIdx < 0 || lunaFrom >= 0) return
+    if (!rig || preview || hold || curIdx < 0 || lunaFrom >= 0) return
     try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* yok */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [luna, preview, hold, curIdx])
+  }, [rig, preview, hold, curIdx])
   useEffect(() => {
     if (!walk) return undefined
     const { a, b } = walk
@@ -1348,35 +1411,41 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
     return () => cancelAnimationFrame(raf)
   }, [walk])
   // Öğretmen önizlemesi: bütün hâller
-  const [lPose, setLPose] = useState<LunaPose | undefined>(undefined)
+  const [lPose, setLPose] = useState<string | undefined>(undefined)
   const [lJump, setLJump] = useState(0)
   const [lMeow, setLMeow] = useState(0)
-  const lunaCmd = (c: LunaCmd) => {
-    if (c === 'zipla') { setLPose(undefined); setLJump(j => j + 1) }
-    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
-    else if (c === 'yuru') {
-      if (curIdx < 0 || walk) return
-      setLPose(undefined)
-      const b = lunaSpot(curIdx)
-      const a = curIdx > 0 ? lunaSpot(curIdx - 1) : { x: b.x + (b.x > W / 2 ? -220 : 220), y: b.y }
-      setWalk({ a, b })
-    } else setLPose(c === 'otur' ? undefined : c)
+  const walkDemo = () => {
+    if (curIdx < 0 || walk) return
+    setLPose(undefined)
+    const b = lunaSpot(curIdx)
+    const a = curIdx > 0 ? lunaSpot(curIdx - 1) : { x: b.x + (b.x > W / 2 ? -220 : 220), y: b.y }
+    setWalk({ a, b })
   }
+  const rigCmd = (c: string) => {
+    if (c === 'zipla' || c === 'sicra') { setLPose(undefined); setLJump(j => j + 1) }
+    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
+    else if (c === 'sevin') { setLPose(undefined); orkaSqueak(); setLMeow(n => n + 1) }
+    else if (c === 'yuru' || c === 'yuz') walkDemo()
+    else setLPose(c === 'otur' || c === 'on' ? undefined : c)
+  }
+  const moving = luna ? 'yuru' : 'yuz'
+  const live = (size: number, extra?: { pose?: string; flip?: boolean; jump?: number; meow?: number; onTap?: () => void }) => luna
+    ? <LunaLive m={m} life={life} size={size} pose={extra?.pose as LunaPose | undefined} flip={extra?.flip} jump={extra?.jump} meow={extra?.meow} onTap={extra?.onTap} />
+    : <OrkaLive m={m} life={life} size={size} pose={extra?.pose as OrkaPose | undefined} flip={extra?.flip} jump={extra?.jump} hop={extra?.meow} onTap={extra?.onTap} />
 
   let mascot: ReactNode = null
-  if (luna && curIdx >= 0) {
+  if (rig && curIdx >= 0) {
     const at = walk ? walk.a : lunaSpot(lunaFrom >= 0 ? lunaFrom : curIdx)
     mascot = (
       <div ref={lunaEl} style={{ position: 'absolute', zIndex: 5, left: at.x, top: at.y, width: lW, height: lH }}>
-        <LunaLive m={m} life={life} size={lH} pose={walk ? 'yuru' : lPose} flip={!!walk && walk.b.x < walk.a.x}
-          jump={lJump} meow={lMeow} onTap={() => setLPose(undefined)} />
+        {live(lH, { pose: walk ? moving : lPose, flip: !!walk && walk.b.x < walk.a.x, jump: lJump, meow: lMeow, onTap: () => setLPose(undefined) })}
       </div>
     )
-  } else if (luna) {
+  } else if (rig) {
     const p = slot(0)
     mascot = (
       <div className="kf-soon" style={{ left: p.x, top: p.y - 40 }}>
-        <LunaLive m={m} life={life} size={110} />
+        {live(110)}
         <span>Yakında yeni konular geliyor!</span>
       </div>
     )
@@ -1462,7 +1531,11 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
       </button>
 
       {/* Öğretmen önizlemesi: Luna'nın bütün hâlleri (çocuk görmez) */}
-      <LunaPreviewBar on={preview && luna} cmds={['otur', 'yuru', 'zipla', 'miyav', 'uzan', 'uyu']} active={walk ? 'yuru' : lPose ?? 'otur'} onCmd={lunaCmd} style={{ bottom: W < 700 ? 96 : 14 }} />
+      <RigPreviewBar on={preview && !!rig} name={luna ? 'Luna' : 'Orka'} onCmd={rigCmd} style={{ bottom: W < 700 ? 96 : 14 }}
+        active={walk ? moving : lPose ?? (luna ? 'otur' : 'on')}
+        items={luna
+          ? [{ k: 'otur', label: 'Otur', state: true }, { k: 'yuru', label: 'Yürü', state: true }, { k: 'zipla', label: 'Zıpla' }, { k: 'miyav', label: 'Miyav' }, { k: 'uzan', label: 'Uzan', state: true }, { k: 'uyu', label: 'Uyu', state: true }]
+          : [{ k: 'on', label: 'Süzül', state: true }, { k: 'yuz', label: 'Yüz', state: true }, { k: 'sevin', label: 'Sevin' }, { k: 'sicra', label: 'Sıçra' }, { k: 'uyu', label: 'Uyu', state: true }]} />
 
       {/* Sol alt: My Brain, (atanmış kart varsa) Memory */}
       <nav className="kf-dock" aria-label="Hızlı erişim">
@@ -1519,7 +1592,7 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
         <div className="kf-utitle">
           <small>ÜNİTE {num} · {section.toLocaleUpperCase('tr')}</small>
           <div>
-            <span className="kf-upet"><img src={IMG(m.base)} alt="" /></span>
+            <span className="kf-upet"><PetFigure m={m} fill={0.85} /></span>
             <span style={{ minWidth: 0 }}>
               <h1>{topic.title}</h1>
               <p>Merhaba {childName}! Hadi başlayalım.</p>
@@ -1562,7 +1635,7 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
             <div className="kf-status ok"><b>🏆</b><span><strong>Öğretmenin onayladı!</strong><span>Yeni bir ünite açıldı.</span></span></div>
           )}
           <section className="kf-scene">
-            <div className="big"><img src={IMG(m.base)} alt="" /></div>
+            <div className="big"><PetFigure m={m} /></div>
             <p>{m.my} seninle öğrenmeye hazır!</p>
           </section>
           {topic.subtitle && (
@@ -1641,15 +1714,17 @@ export function TreeHouseIcon({ size = 43 }: { size?: number }) {
   )
 }
 function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; life: Life; counts: Counts; preview?: boolean; onBack: () => void }) {
-  const luna = m.rig === 'luna'
+  const rig = m.rig
+  const luna = rig === 'luna'
   const [boxW, boxRef] = useBoxWidth<HTMLDivElement>()
-  const [lPose, setLPose] = useState<LunaPose | undefined>(undefined)
+  const [lPose, setLPose] = useState<string | undefined>(undefined)
   const [lJump, setLJump] = useState(0)
   const [lMeow, setLMeow] = useState(0)
-  const lunaCmd = (c: LunaCmd) => {
-    if (c === 'zipla') { setLPose(undefined); setLJump(j => j + 1) }
+  const rigCmd = (c: string) => {
+    if (c === 'zipla' || c === 'sicra') { setLPose(undefined); setLJump(j => j + 1) }
     else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
-    else setLPose(c === 'otur' || c === 'yuru' ? undefined : c)
+    else if (c === 'sevin') { setLPose(undefined); orkaSqueak(); setLMeow(n => n + 1) }
+    else setLPose(c === 'otur' || c === 'on' ? undefined : c)
   }
   const ocean = useOcean()
   const stage = stageOf(counts.trophies)
@@ -1658,7 +1733,7 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
   const timer = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const owner = m.name ? genitive(m.name) : m.of
-  const catW = Math.round((luna ? 24 : 20) * (m.nestScale ?? STAGE_SCALE[stage]))   // odanın genişliğine göre %
+  const catW = Math.round((luna ? 24 : rig === 'orka' ? 22 : 20) * (m.nestScale ?? STAGE_SCALE[stage]))   // odanın genişliğine göre %
   const hintText = counts.total > 0
     ? <>Kazandığın eşyalar burada seni bekliyor.<b>Adını duymak için birine dokun!</b></>
     : <>Henüz eşya yok.<b>Ünitenin bütün duraklarını bitir, {(m.name ?? m.label).trim()} için hediye kazan!</b></>
@@ -1706,17 +1781,23 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
             )
           })}
           {guest && <div className="kn-guest kd-fade" style={{ animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
-          <div className="kn-cat" style={{ width: `${catW}%` }} ref={luna ? boxRef : undefined}>
-            {luna
+          <div className="kn-cat" style={{ width: `${catW}%` }} ref={rig ? boxRef : undefined}>
+            {rig
               ? (boxW > 0
-                ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
-                : <div style={{ width: '100%', aspectRatio: String(LUNA_RATIO) }} />)
+                ? (luna
+                  ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose as LunaPose | undefined} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
+                  : <OrkaLive m={m} life={life} size={Math.round(boxW / ORKA_RATIO)} pose={lPose as OrkaPose | undefined} jump={lJump} hop={lMeow} rest big onTap={() => setLPose(undefined)} />)
+                : <div style={{ width: '100%', aspectRatio: String(luna ? LUNA_RATIO : ORKA_RATIO) }} />)
               : <MascotBtn m={m} life={life} style={{ width: '100%' }} big />}
             <span className="kn-cname">{m.name ?? m.label}{m.stageName && <small>{m.stageName}</small>}</span>
           </div>
         </div>
       </div>
-      <LunaPreviewBar on={preview && luna} cmds={['otur', 'zipla', 'miyav', 'uzan', 'uyu']} active={lPose ?? 'otur'} onCmd={lunaCmd} style={{ bottom: 10 }} />
+      <RigPreviewBar on={preview && !!rig} name={luna ? 'Luna' : 'Orka'} onCmd={rigCmd} style={{ bottom: 10 }}
+        active={lPose ?? (luna ? 'otur' : 'on')}
+        items={luna
+          ? [{ k: 'otur', label: 'Otur', state: true }, { k: 'zipla', label: 'Zıpla' }, { k: 'miyav', label: 'Miyav' }, { k: 'uzan', label: 'Uzan', state: true }, { k: 'uyu', label: 'Uyu', state: true }]
+          : [{ k: 'on', label: 'Süzül', state: true }, { k: 'sevin', label: 'Sevin' }, { k: 'sicra', label: 'Sıçra' }, { k: 'uyu', label: 'Uyu', state: true }]} />
     </div>
   )
 }
@@ -1774,6 +1855,8 @@ function FinaleScreen({ theme, m, topic, grewTo, onNest, onClose }: { theme: KTh
       <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 6 }}>
         {m.rig === 'luna'
           ? <span className="kd-popin" style={{ display: 'block', animationDelay: '.25s', marginRight: 8 }}><LunaCheer m={m} size={150} /></span>
+          : m.rig === 'orka'
+          ? <span className="kd-popin" style={{ display: 'block', animationDelay: '.25s', marginRight: 8 }}><OrkaCheer m={m} size={160} /></span>
           : <img className="kd-popin" src={IMG(m.happy)} alt="" style={{ width: 96, height: 96, animationDelay: '.25s' }} />}
         <img className="kd-popin" src={IMG('trophy')} alt="" style={{ width: 170, height: 170, filter: 'drop-shadow(0 20px 24px rgba(90,40,10,.3))' }} />
       </div>
@@ -2122,7 +2205,7 @@ function KsScene({ m, cap, label = 'BUGÜNÜN CÜMLESİ' }: { m: Mascot; cap: Re
   return (
     <aside className="ks-scene" aria-hidden="true">
       <span className="ks-sun" /><span className="ks-bush l" /><span className="ks-bush r" />
-      <div className="ks-pet"><img src={IMG(m.base)} alt="" /></div>
+      <div className="ks-pet"><PetFigure m={m} /></div>
       <div className="ks-cap"><small>{label}</small><strong>{cap}</strong></div>
     </aside>
   )
@@ -2431,7 +2514,9 @@ function KidsListen({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: M
           <>
             {/* Cümlenin resmi (sahne_gorseller; boşsa maskot) + anahtar kelime etiketi (sahne_kelimeler) */}
             {!isVideo && (
-              <div className="ks-spic"><span className="glow" /><img key={L.pic || 'm'} src={L.pic ? picSrc(L.pic) : IMG(m.base)} alt="" />
+              <div className="ks-spic"><span className="glow" />{L.pic || !m.rig
+                ? <img key={L.pic || 'm'} src={L.pic ? picSrc(L.pic) : IMG(m.base)} alt="" />
+                : <span style={{ position: 'relative', width: 180, height: 180 }}><PetFigure m={m} /></span>}
                 {L.kw && <KwChip w={L.kw} />}
               </div>
             )}
