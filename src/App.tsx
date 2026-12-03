@@ -794,6 +794,9 @@ function readKidsScenario(): KidsScenario {
   return 'start'
 }
 function writeKidsScenario(v: KidsScenario) { try { sessionStorage.setItem('nc_kids_scenario', v) } catch { /* yok */ } }
+// Önizlemede görünüm (P47): öğretmen görünümü ya da "Çocuğun gözüyle" (ekran çocuğunkiyle aynı)
+function readKidsChildView(): boolean { try { return sessionStorage.getItem('nc_kids_childview') === '1' } catch { return false } }
+function writeKidsChildView(v: boolean) { try { sessionStorage.setItem('nc_kids_childview', v ? '1' : '0') } catch { /* yok */ } }
 
 function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeacher, onLogout, onAdmin, live, onLive }: {
   onPickProfile: (p: 'A1' | 'A2' | 'child_omur' | 'child_oztug' | 'library') => void
@@ -823,6 +826,7 @@ function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeach
   // Bu hesaba açık olmayan kartlar: görünür ama soluk ve kilitli.
   const lockedCard: React.CSSProperties = { ...cardBase, opacity: 0.4, cursor: 'not-allowed' }
   const [kidsScenario, setKidsScenario] = useState<KidsScenario>(readKidsScenario)
+  const [kidsChildView, setKidsChildView] = useState<boolean>(readKidsChildView)
   const screen = (
     <div style={{
       minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -922,6 +926,17 @@ function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, isTeach
                 </button>
               ))}
             </div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: dark.textMuted, margin: '12px 0 10px' }}>Nasıl görünsün?</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {([[false, 'Öğretmen görünümü'], [true, 'Çocuğun gözüyle']] as [boolean, string][]).map(([v, label]) => (
+                <button key={label} type="button" onClick={() => { setKidsChildView(v); writeKidsChildView(v) }} aria-pressed={kidsChildView === v}
+                  style={{ minHeight: '38px', padding: '6px 12px', borderRadius: '12px', cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+                    border: `1px solid ${kidsChildView === v ? dark.spark : dark.line}`, background: kidsChildView === v ? `${dark.spark}22` : 'transparent', color: dark.text }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: '12px', color: dark.textMuted, marginTop: '8px', lineHeight: 1.45 }}>Çocuğun gözüyle: örnek içerik, kilitli üniteler ve önizleme düğmeleri görünmez. İki görünümde de hiçbir şey kaydedilmez.</div>
           </div>
         )}
 
@@ -4867,6 +4882,7 @@ function parseKidsMascotRows(rows: Record<string, string>[]): KMascotRow[] {
   return rows.filter(r => (r.cocuk ?? '').trim()).map((r, i) => ({
     cocuk: r.cocuk.trim(), sira: num(r.sira, i + 1), evre: (r.evre ?? '').trim(), hal: (r.hal ?? '').trim(), kiyafet: (r.kiyafet ?? '').trim(),
     kupa: num(r.kupa_esigi, 0), boyut: num(r.boyut, 100), gorsel: (r.gorsel ?? '').trim(), ad: (r.ad ?? '').trim(),
+    hava: (r.hava ?? '').trim(), mevsim: (r.mevsim ?? '').trim(),   // P47: boş / yağmur / kar · boş = tarihe göre
   }))
 }
 function parseKidsGiftRows(rows: Record<string, string>[]): KGiftRow[] {
@@ -4896,6 +4912,7 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
   const sampleUnut = useSampleUnutmama()
   const unut = memoryEnabled ? realUnut : sampleUnut
   const [scenario] = useState<KidsScenario>(() => (memoryEnabled ? 'start' : readKidsScenario()))
+  const [childView] = useState<boolean>(() => (!memoryEnabled && readKidsChildView()))
   const mascotRows = useKidsSheet(KIDS_MASCOT_SHEET_CSV_URL, parseKidsMascotRows)
   const giftRows = useKidsSheet(KIDS_GIFTS_SHEET_CSV_URL, parseKidsGiftRows)
   const [showMemory, setShowMemory] = useState(false)
@@ -4935,7 +4952,8 @@ function ChildDashboard({ childName, childArea, unitTitles, onExit, account, mem
       showMemory={unut.status === 'ok' && unut.cards.length > 0}
       persist={memoryEnabled}
       scenario={scenario}
-      key={scenario}
+      childView={childView}
+      key={scenario + (childView ? '-c' : '')}
       onBrain={() => { panelScroll.current = window.scrollY; brain.reload(); setShowBrain(true); window.scrollTo(0, 0) }}
       onMemory={() => { panelScroll.current = window.scrollY; setShowMemory(true); window.scrollTo(0, 0) }}
       onExit={onExit}
