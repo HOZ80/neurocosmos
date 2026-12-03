@@ -3236,8 +3236,8 @@ const UNUT_BRAIN_ID = '__unutmama__'
 // Çocuk paneli: maskot hâlleri ve hediyeler (3A, 1 Aralık). Hatice iki sekmeyi
 // "Web'de yayınla"yınca CSV adresleri buraya yazılır. Boşken (ya da okunamazsa)
 // KidsTopics.tsx'teki hazır listeler (Excel'le aynı) kullanılır.
-const KIDS_MASCOT_SHEET_CSV_URL: string = ''
-const KIDS_GIFTS_SHEET_CSV_URL: string = ''
+const KIDS_MASCOT_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSqjbIPf0_33AXc_2qxpVVsL75IRGWAnLaAy6hNym7_GtQcVz4YIhcy6aUHYYw0soHRFDWvFqhULLPZ/pub?gid=1860835309&single=true&output=csv'
+const KIDS_GIFTS_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSqjbIPf0_33AXc_2qxpVVsL75IRGWAnLaAy6hNym7_GtQcVz4YIhcy6aUHYYw0soHRFDWvFqhULLPZ/pub?gid=1208504193&single=true&output=csv'
 const SCENE_CHARACTERS_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRaUcai7WmP71DGXSTRXK95Tw1TLG0LlPvwM6Om7B5jq3wZPEdk3HimYd0hMTTgSw/pub?gid=943347820&single=true&output=csv'
 
 // ─── Grammar Sheet types & parser ────────────────────────────────────────────
