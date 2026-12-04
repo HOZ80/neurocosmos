@@ -32,6 +32,43 @@ const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/
 
 const AYIRAC = '###';
 
+// ── YAPAY ZEKÂ KAPISI (3 Aralık 2026) ─────────────────────────────────────
+// Sahne sohbeti şu an KAPALI (sitede de SceneView.tsx'te AI_BAGLANTISI_AKTIF =
+// false). Öğretmen açmaya karar verene kadar bu görev hiç kimse için Gemini'ye
+// bağlanmaz. Açıldığında yalnızca giriş yapmış ve AKTİF hesaplar kullanabilir,
+// mesajlar uzunluk sınırını aşamaz. (Gizli anahtar: SUPABASE_SECRET_KEY.)
+const SAHNE_AI_ACIK = false;
+const SUPABASE_URL = 'https://enacdiolibbxakxoslla.supabase.co';
+const PUBLISHABLE_KEY = 'sb_publishable_dx8Rx1zdfhvhg6G0TEZUHQ_JSQg-Z-Q';
+const MAX_MESAJ = 500;
+const MAX_GECMIS = 30;
+const MAX_GOVDE = 20000;
+
+function secretHeaders(secret) {
+  const h = { apikey: secret };
+  if (secret.startsWith('eyJ')) h.Authorization = `Bearer ${secret}`;
+  return h;
+}
+
+async function isActiveAccount(userToken, secret) {
+  const userRes = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${userToken}` },
+  });
+  if (!userRes.ok) return false;
+  let user = null;
+  try { user = await userRes.json(); } catch { return false; }
+  if (!user || !user.id) return false;
+  const profRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=id,active`,
+    { headers: secretHeaders(secret) },
+  );
+  if (!profRes.ok) return false;
+  let rows = null;
+  try { rows = await profRes.json(); } catch { return false; }
+  const p = Array.isArray(rows) ? rows[0] : null;
+  return !!p && p.active === true;
+}
+
 function sureYaz(baslik, baslangic, ek) {
   const gecen = Date.now() - baslangic;
   console.log('[SURE] ' + baslik + ': ' + gecen + ' ms' + (ek ? ' — ' + ek : ''));
@@ -42,6 +79,30 @@ export const handler = async (event) => {
 
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, body: JSON.stringify({ error: 'Sadece POST isteği kabul edilir' }) };
+  }
+
+  if (!SAHNE_AI_ACIK) {
+    return { statusCode: 403, body: JSON.stringify({ error: 'Sahne sohbeti şu an kapalı.' }) };
+  }
+
+  const auth = (event.headers && (event.headers.authorization || event.headers.Authorization)) || '';
+  const userToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!userToken) {
+    return { statusCode: 401, body: JSON.stringify({ error: 'Bu özellik için giriş yapman gerekiyor.' }) };
+  }
+  if (event.body && event.body.length > MAX_GOVDE) {
+    return { statusCode: 413, body: JSON.stringify({ error: 'İstek çok uzun.' }) };
+  }
+  const secret = process.env.SUPABASE_SECRET_KEY;
+  if (!secret) {
+    return { statusCode: 500, body: JSON.stringify({ error: 'SUPABASE_SECRET_KEY tanımlı değil' }) };
+  }
+  try {
+    if (!(await isActiveAccount(userToken, secret))) {
+      return { statusCode: 403, body: JSON.stringify({ error: 'Bu özellik için giriş yapman gerekiyor.' }) };
+    }
+  } catch {
+    return { statusCode: 503, body: JSON.stringify({ error: 'Şu an kontrol edemedim, biraz sonra tekrar dene.' }) };
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
@@ -58,11 +119,14 @@ export const handler = async (event) => {
 
   const scene = istek.scene || {};
   const character = istek.character || {};
-  const gecmis = Array.isArray(istek.gecmis) ? istek.gecmis : [];
+  const gecmis = Array.isArray(istek.gecmis) ? istek.gecmis.slice(-MAX_GECMIS) : [];
   const ogrenciMesaji = istek.ogrenciMesaji;
 
   if (!ogrenciMesaji || typeof ogrenciMesaji !== 'string' || !ogrenciMesaji.trim()) {
     return { statusCode: 400, body: JSON.stringify({ error: 'ogrenciMesaji eksik' }) };
+  }
+  if (ogrenciMesaji.length > MAX_MESAJ) {
+    return { statusCode: 400, body: JSON.stringify({ error: 'Mesaj çok uzun, biraz kısaltır mısın?' }) };
   }
 
   console.log('[SURE] --- yeni istek --- gecmis tur sayisi: ' + gecmis.length +

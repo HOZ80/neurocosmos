@@ -12,6 +12,102 @@
 
 const MODEL_ID = 'google/gemma-4-26b-a4b-it'
 
+// ── YAPAY ZEKÂ KAPISI (3 Aralık 2026) ─────────────────────────────────────
+// Bu görev yalnızca şu durumda OpenRouter'a bağlanır:
+//   1) İstek sitemize giriş yapmış ve AKTİF bir hesaptan geliyor (öğretmen ya
+//      da öğrenci) — giriş anahtarı Supabase'e sorulur.
+//   2) Konunun yapay zekâsı Drill tablosunda AÇIK (ai_eval sütunu). Bu ayar
+//      siteden değil, buradan, yayınlanmış tablodan okunur; konu adı, hedef yapı
+//      ve notlar da tablodan alınır (siteden gelen değerlere güvenilmez).
+//   3) Mesajlar uzunluk sınırını aşmıyor.
+// Açıp kapatan yalnızca öğretmendir: tablodaki ai_eval sütunu.
+// Gizli anahtar: Netlify ortam değişkeni SUPABASE_SECRET_KEY (öğrenci
+// yönetimi göreviyle aynı). Tablo adresi src'deki DRILL_SHEET_CSV_URL ile
+// AYNI olmalı — tablo adresi değişirse burası da değişir.
+const SUPABASE_URL = 'https://enacdiolibbxakxoslla.supabase.co'
+const PUBLISHABLE_KEY = 'sb_publishable_dx8Rx1zdfhvhg6G0TEZUHQ_JSQg-Z-Q'
+const DRILL_SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSv3MoLyAe0-NNNRyTB5roJYgQ1p0jBt1RTc50HEUp-pSMGMqK8Ljr13rRonh_XxTvrAIIlT9a3aV_S/pub?output=csv'
+const MAX_SENTENCE = 500
+const MAX_QUESTION = 600
+const YES_WORDS = ['true', '1', 'evet', 'doğru', 'dogru']
+
+function reply(statusCode, karar, mesaj) {
+  return {
+    statusCode,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    body: JSON.stringify({ karar, mesaj }),
+  }
+}
+
+function secretHeaders(secret) {
+  const h = { apikey: secret }
+  if (secret.startsWith('eyJ')) h.Authorization = `Bearer ${secret}`
+  return h
+}
+
+// Çağıran giriş yapmış ve aktif bir hesap mı? Değilse false.
+async function isActiveAccount(userToken, secret) {
+  const userRes = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${userToken}` },
+  })
+  if (!userRes.ok) return false
+  let user = null
+  try { user = await userRes.json() } catch { return false }
+  if (!user || !user.id) return false
+  const profRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=id,active`,
+    { headers: secretHeaders(secret) },
+  )
+  if (!profRes.ok) return false
+  let rows = null
+  try { rows = await profRes.json() } catch { return false }
+  const p = Array.isArray(rows) ? rows[0] : null
+  return !!p && p.active === true
+}
+
+// Yayınlanmış CSV'yi okur (tırnaklı hücre ve hücre içi satır sonu dahil).
+function parseCsv(text) {
+  const rows = []
+  let row = [], cell = '', q = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++ } else q = false }
+      else cell += c
+    } else if (c === '"') q = true
+    else if (c === ',') { row.push(cell); cell = '' }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      row.push(cell); rows.push(row); row = []; cell = ''
+    } else cell += c
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
+  if (!rows.length) return []
+  const head = rows[0].map(h => h.trim())
+  // {{ ... }} öğretmenin gizli notudur; site gibi burada da temizlenir.
+  return rows.slice(1).map(r => Object.fromEntries(head.map((h, j) => [h, (r[j] ?? '').replace(/\{\{[\s\S]*?\}\}/g, '').trim()])))
+}
+
+// Tablo en fazla 60 saniyede bir yeniden indirilir.
+let sheetCache = { at: 0, rows: null }
+async function sheetTopic(topicId) {
+  if (!sheetCache.rows || Date.now() - sheetCache.at > 60000) {
+    const res = await fetch(DRILL_SHEET_CSV_URL)
+    if (!res.ok) throw new Error('drill tablosu okunamadı: ' + res.status)
+    sheetCache = { at: Date.now(), rows: parseCsv(await res.text()) }
+  }
+  const row = sheetCache.rows.find(r => (r.topic_id || '').trim() === topicId)
+  if (!row) return null
+  const v = (row.ai_eval || '').trim()
+  const on = YES_WORDS.includes(v.toLocaleLowerCase('tr')) || YES_WORDS.includes(v.toLowerCase())
+  return {
+    on,
+    label: String(row.topic_label || row.target_structure || '').trim().slice(0, 300),
+    target: String(row.target_structure || '').trim().slice(0, 500),
+    notes: String(row.notes || '').trim().slice(0, 1500),
+  }
+}
+
 const PERSONA_AND_ACCURACY_RULE = `You are acting as a native-level English linguist with expert, precise knowledge of standard English grammar. Base every judgment strictly on standard, well-established English grammar rules. Never invent a rule, never guess, never state something as a grammar fact unless you are certain it is correct standard English. If you are not fully certain whether something is an error, do not claim it is one.`
 
 const LANGUAGE_RULES = `Always address the student informally ("sen" form, not "siz"). Do not use complex or technical English grammar terminology in the student-facing text (e.g. never say "parallel structure violation", "auxiliary verb agreement" or similar textbook labels, and never add English grammar terms in parentheses) — describe the problem in plain, simple Turkish instead. Simple, everyday grammar words (like "fiil", "özne", "yardımcı fiil") are fine if they make the explanation clearer; the point is to avoid technical jargon and long labels, not to avoid all grammar vocabulary.`
@@ -79,31 +175,48 @@ Doğru hali: "<the corrected sentence in English>." Burada <what was wrong, in a
 
 export const handler = async (event) => {
   if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, body: JSON.stringify({ karar: 'hata', mesaj: 'Desteklenmeyen istek türü.' }) }
+    return reply(405, 'hata', 'Desteklenmeyen istek türü.')
   }
+
+  const auth = event.headers?.authorization || event.headers?.Authorization || ''
+  const userToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
+  if (!userToken) return reply(401, 'hata', 'Bu özellik için giriş yapman gerekiyor.')
 
   let sentence = ''
   let question = ''
   let reveal = false
-  let topic = { label: '', target: '', notes: '' }
+  let topicId = ''
   try {
     const body = JSON.parse(event.body || '{}')
-    sentence = (body.sentence || '').trim()
-    question = (body.question || '').trim()
+    sentence = String(body.sentence || '').trim()
+    question = String(body.question || '').trim().slice(0, MAX_QUESTION)
     reveal = !!body.reveal
-    if (body.topic && typeof body.topic === 'object') {
-      topic = {
-        label: String(body.topic.label || '').trim().slice(0, 300),
-        target: String(body.topic.target || '').trim().slice(0, 500),
-        notes: String(body.topic.notes || '').trim().slice(0, 1500),
-      }
-    }
+    topicId = String(body.topicId || '').trim().slice(0, 100)
   } catch {
-    return { statusCode: 400, body: JSON.stringify({ karar: 'hata', mesaj: 'İstek okunamadı.' }) }
+    return reply(400, 'hata', 'İstek okunamadı.')
   }
 
-  if (!sentence) {
-    return { statusCode: 400, body: JSON.stringify({ karar: 'hata', mesaj: 'Cümle boş görünüyor.' }) }
+  if (!sentence) return reply(400, 'hata', 'Cümle boş görünüyor.')
+  if (sentence.length > MAX_SENTENCE) return reply(400, 'hata', 'Cümle çok uzun, biraz kısaltır mısın?')
+  if (!topicId) return reply(403, 'hata', 'Bu konuda yapay zekâ değerlendirmesi açık değil.')
+
+  const secret = process.env.SUPABASE_SECRET_KEY
+  if (!secret) {
+    console.error('[drill-evaluate] SUPABASE_SECRET_KEY tanımlı değil.')
+    return reply(500, 'hata', 'Sunucu tarafında bir ayar eksik. Lütfen daha sonra tekrar dene.')
+  }
+
+  let topic
+  try {
+    if (!(await isActiveAccount(userToken, secret))) {
+      return reply(403, 'hata', 'Bu özellik için giriş yapman gerekiyor.')
+    }
+    const t = await sheetTopic(topicId)
+    if (!t || !t.on) return reply(403, 'hata', 'Bu konuda yapay zekâ değerlendirmesi açık değil.')
+    topic = { label: t.label, target: t.target, notes: t.notes }
+  } catch (e) {
+    console.error('[drill-evaluate] Kapı kontrolü yapılamadı: ' + (e && e.message ? e.message : String(e)))
+    return reply(200, 'hata', 'Şu an kontrol edemedim, biraz sonra tekrar dene.')
   }
 
   const apiKey = process.env.OPENROUTER_API_KEY

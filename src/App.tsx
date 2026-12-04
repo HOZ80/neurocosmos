@@ -13,7 +13,7 @@ import {
   loadDrillProgressLocal, saveDrillProgressLocal, loadDrillTopicsLocal, saveDrillTopicsLocal,
   migrateLegacyDrill, syncDrillUnit, flushDrillPending, adoptNumericDrillProgress, mergeNewerDrill,
 } from './memoryStore'
-import { restoreSession, getCachedAccount, signOut, canUseArea } from './auth'
+import { restoreSession, getCachedAccount, signOut, canUseArea, getAccessToken } from './auth'
 import type { Account, AreaId } from './auth'
 import LoginScreen from './LoginScreen'
 import InstallButton from './InstallButton'
@@ -4391,12 +4391,18 @@ function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }: { unit
         setAiChecking(true)
         setAiResult(null)
         try {
+          // Yapay zekâ kapısı (3 Aralık): istek giriş anahtarıyla gider; sunucu
+          // hesabın aktif olduğunu ve konunun ai_eval ayarını tablodan kendisi
+          // kontrol eder (topicId ile).
+          const token = await getAccessToken().catch(() => null)
+          const aiHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+          if (token) aiHeaders.Authorization = `Bearer ${token}`
           // Her denemede önce normal değerlendirme yapılır — 3. deneme dahil,
           // çünkü öğrenci bu sefer doğru yazmış olabilir.
           const res = await fetch('/.netlify/functions/drill-evaluate', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sentence: given, question: item.cue, topic: topicInfo }),
+            headers: aiHeaders,
+            body: JSON.stringify({ sentence: given, question: item.cue, topic: topicInfo, topicId: activeTopic?.id || '' }),
           })
           const data = await res.json()
 
@@ -4413,8 +4419,8 @@ function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }: { unit
               // Üçüncü hatalı deneme: düzeltmeyi ve açıklamayı göster.
               const revealRes = await fetch('/.netlify/functions/drill-evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sentence: given, question: item.cue, topic: topicInfo, reveal: true }),
+                headers: aiHeaders,
+                body: JSON.stringify({ sentence: given, question: item.cue, topic: topicInfo, topicId: activeTopic?.id || '', reveal: true }),
               })
               const revealData = await revealRes.json()
               setAiResult({ karar: revealData.karar, mesaj: revealData.mesaj })
