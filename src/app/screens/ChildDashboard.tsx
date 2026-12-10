@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, AreaId } from '../../auth'
 import { ChildBrainView, useChildBrain } from '../../ChildBrain'
-import { KIDS_GIFTS_SHEET_CSV_URL, KIDS_MASCOT_SHEET_CSV_URL } from '../sheetUrls'
+import { KIDS_BALLOON_SHEET_CSV_URL, KIDS_GIFTS_SHEET_CSV_URL, KIDS_MASCOT_SHEET_CSV_URL } from '../sheetUrls'
 import { KidsArea } from '../../KidsTopics'
 import type { KidsDeps, KidsScenario, KidsTopic } from '../../KidsTopics'
 import type { MemoryItem } from '../../memoryShared'
@@ -11,7 +11,7 @@ import { UnutmamaView, useSampleUnutmama, useUnutmama } from '../../UnutmamaView
 import { answerHint, formatExpectedForDisplay } from '../answerCheck'
 import { fetchBrain, listBrainPeople } from '../../brainStore'
 import { loadCachedThenFresh } from '../../sheetCache'
-import { looksLikeCsv, parseCSV, parseKidsGiftRows, parseKidsMascotRows } from '../sheetParsers'
+import { looksLikeCsv, parseCSV, parseKidsBalloonRows, parseKidsGiftRows, parseKidsMascotRows } from '../sheetParsers'
 import { readKidsChildView, readKidsScenario } from '../sessionPrefs'
 import { renderInlineMarkup } from '../ui'
 import { useActivityPlace } from '../../activityStore'
@@ -55,6 +55,7 @@ export function ChildDashboard({ childName, childArea, unitTitles, onExit, accou
   const [childView] = useState<boolean>(() => (!memoryEnabled && readKidsChildView()))
   const mascotRows = useKidsSheet(KIDS_MASCOT_SHEET_CSV_URL, parseKidsMascotRows)
   const giftRows = useKidsSheet(KIDS_GIFTS_SHEET_CSV_URL, parseKidsGiftRows)
+  const balloonRows = useKidsSheet(KIDS_BALLOON_SHEET_CSV_URL, parseKidsBalloonRows)
   const [showMemory, setShowMemory] = useState(false)
   const panelScroll = useRef(0)
   useActivityPlace(showBrain ? { card: 'brain', level: 'Çocuk', depth: 2 } : showMemory ? { card: 'memory', level: 'Çocuk', depth: 2 } : null)
@@ -100,6 +101,7 @@ export function ChildDashboard({ childName, childArea, unitTitles, onExit, accou
       homeScroll={panelScroll}
       mascotRows={mascotRows}
       giftRows={giftRows}
+      balloonRows={balloonRows}
     />
   )
 }

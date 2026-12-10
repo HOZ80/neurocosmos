@@ -3,6 +3,7 @@
 // (App.tsx'ten taşındı.)
 import type { DictationSegment, DrillCueItem, DrillSheetData, DrillTopic, GrammarSheetBlock, GrammarSlotMeta, QuestionItem, UnitRow, UnitsSheetData } from './types'
 import type { KGiftRow, KMascotRow, KSeg } from '../KidsTopics'
+import type { TailDir } from './SceneBalloons'
 import { readSpeechColumn, readSpeechSwitch } from '../speechInput'
 
 // ─── Local file source (kişisel alan — serbest ses/altyazı seçimi) ────────────
@@ -426,4 +427,31 @@ export function parseKidsGiftRows(rows: Record<string, string>[]): KGiftRow[] {
     const n = parseFloat(r.sira ?? '')
     return { cocuk: r.cocuk.trim(), sira: Number.isFinite(n) ? n : i + 1, ad: (r.ad ?? '').trim(), en: (r.ingilizce ?? '').trim(), gorsel: (r.gorsel ?? '').trim() }
   })
+}
+
+// ── Sahne konuşma balonları ──────────────────────────────────────────────────
+// Sütunlar: unite · cumle_no · metin · x · y · kuyruk · konusan
+// x, y: kuyruğun ucunun resimdeki yeri (soldan ve yukarıdan yüzde, 0-100).
+// kuyruk: sol-alt · sag-alt · sol-ust · sag-ust (boş ya da tanınmayan = sol-alt).
+// Bu sekme isteğe bağlıdır: yoksa ya da boşsa Sahne balonsuz akar.
+export interface KBalloonRow { unite: string; sentence: number; text: string; x: number; y: number; tail: TailDir; speaker: string }
+const TAILS: TailDir[] = ['sol-alt', 'sag-alt', 'sol-ust', 'sag-ust']
+export function parseKidsBalloonRows(rows: Record<string, string>[]): KBalloonRow[] {
+  const num = (v: string | undefined) => { const n = parseFloat((v ?? '').replace(',', '.').replace('%', '')); return Number.isFinite(n) ? n : NaN }
+  return rows
+    .filter(r => (r.unite ?? '').trim() && (r.metin ?? '').trim())
+    .map(r => {
+      const raw = (r.kuyruk ?? '').trim().toLocaleLowerCase('tr').replace(/\s+/g, '-').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ı/g, 'i')
+      const tail = (TAILS as string[]).includes(raw) ? (raw as TailDir) : 'sol-alt'
+      return {
+        unite: (r.unite ?? '').trim(),
+        sentence: Math.round(num(r.cumle_no)) || 0,
+        text: (r.metin ?? '').trim(),
+        x: num(r.x), y: num(r.y), tail,
+        speaker: (r.konusan ?? '').trim(),
+      }
+    })
+    // Cümle numarası ya da yeri eksik olan satır sessizce düşmez: balon
+    // çizilemeyeceği için atlanır, ama kalanlar çalışır.
+    .filter(b => b.sentence > 0 && Number.isFinite(b.x) && Number.isFinite(b.y))
 }

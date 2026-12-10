@@ -44,11 +44,15 @@ export const MiniPlayer = forwardRef<MiniPlayerHandle, {
   // Dikte: verilirse oynatıcı yalnızca bu aralıkta çalışır. Oynat, ileri/geri ve çubuk
   // hep bu cümlenin içinde kalır, ses cümle sonunda durur; süre ve çubuk cümleye göredir.
   segment?: { start: number; end: number } | null
-}>(function MiniPlayer({ audioUrl, duration: fallbackDuration = 142, showTranscript, onToggleTranscript, onTime, segment }, ref) {
+  // 1. izleme için: ileri sarma ve ileri atlama kapatılır (geri serbest).
+  noForward?: boolean
+}>(function MiniPlayer({ audioUrl, duration: fallbackDuration = 142, showTranscript, onToggleTranscript, onTime, segment, noForward }, ref) {
   const onTimeRef = useRef(onTime)
   onTimeRef.current = onTime
   const [playing, setPlaying] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const elapsedRef = useRef(0)
+  elapsedRef.current = elapsed
   const [duration, setDuration] = useState(fallbackDuration)
   const [speed, setSpeed] = useState(1)
   const ivRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -178,6 +182,8 @@ export const MiniPlayer = forwardRef<MiniPlayerHandle, {
 
   // t: gösterilen süreye göre (cümle varsa cümlenin başından itibaren saniye).
   function seek(t: number) {
+    // 1. izlemede ileri sarma kapalı: geri gitmek serbest, ileri atlamak yok.
+    if (noForward && t > elapsedRef.current + 0.5) return
     const sg = segRef.current
     if (sg) {
       const abs = Math.max(sg.start, Math.min(sg.end, sg.start + t))

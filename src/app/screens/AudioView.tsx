@@ -1,6 +1,7 @@
 // Audio/Video ekranı ve senkron altyazı. (App.tsx'ten taşındı.)
 import { useEffect, useRef, useState } from 'react'
 import { BackBtn, MODULE_META } from '../ui'
+import { activityStat, bump } from '../../activityStore'
 import type { DictationSegment, Unit } from '../types'
 import { MiniPlayer } from '../MiniPlayer'
 import type { MiniPlayerHandle } from '../MiniPlayer'
@@ -76,13 +77,64 @@ export function SyncedSubtitles({ segments, currentTime, onSeek }: {
   )
 }
 
+// Yetişkin Ses/Video kartı — çocuk Sahne'siyle aynı iki aşamalı düzen:
+// 1. izlemede altyazı yok, altyazı düğmesi yok, ileri sarma kapalı;
+// bitince "Watch again with subtitles" çıkar ve 2. izlemede altyazı açılır.
+// Çocuktan tek farkı: 2. izleme zorunlu değildir.
 export function AudioView({ unit, onBack }: { unit: Unit; onBack: () => void }) {
   const [showTranscript, setShowTranscript] = useState(false)
   // Senkron altyazı için çalma zamanı + oynatıcıya erişim (ses: MiniPlayer, video: <video>)
   const [time, setTime] = useState(0)
+  const [pass, setPass] = useState<'first' | 'offer' | 'second'>('first')
   const videoRef = useRef<HTMLVideoElement>(null)
   const playerRef = useRef<MiniPlayerHandle>(null)
+  const maxT = useRef(0)
+  const firedFirst = useRef(false)
+  const firedSecond = useRef(false)
   const subtitleSegments = unit.mediaSegments ?? []
+  const lastEnd = subtitleSegments.length > 0 ? subtitleSegments[subtitleSegments.length - 1].end : 0
+  const subsOn = pass === 'second'
+
+  function finishFirst() {
+    if (firedFirst.current) return
+    firedFirst.current = true
+    activityStat('audio', s => bump(s, 'ilk_izleme'))
+    setPass('offer')
+  }
+  function finishSecond() {
+    if (firedSecond.current) return
+    firedSecond.current = true
+    activityStat('audio', s => bump(s, 'altyazili_izleme'))
+  }
+  // Çalma ilerledikçe: 1. izlemede ileri atlama geri alınır, sona gelince aşama biter
+  function noteTime(t: number) {
+    setTime(t)
+    if (pass !== 'first') return
+    if (t > maxT.current) maxT.current = t
+    if (lastEnd > 0 && t >= lastEnd - 0.3) finishFirst()
+  }
+  function startSecond() {
+    setPass('second')
+    const v = videoRef.current
+    if (v) { v.currentTime = 0; void v.play().catch(() => {}) }
+    else playerRef.current?.seekAndPlay(0)
+  }
+
+  const head = (sub: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: MODULE_META.audio.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>🎧</div>
+      <div>
+        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '26px', fontWeight: 700, margin: 0 }}>Audio / Video</h2>
+        <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted-foreground)' }}>{unit.title} · {sub}</p>
+      </div>
+    </div>
+  )
+  const againBtn = pass === 'offer' && lastEnd > 0 && (
+    <button type="button" onClick={startSecond} style={{
+      alignSelf: 'flex-start', padding: '10px 18px', borderRadius: '12px', border: 'none',
+      background: 'var(--primary)', color: '#fff', fontSize: '14px', fontWeight: 600, cursor: 'pointer',
+    }}>Watch again with subtitles</button>
+  )
 
   // Kaynak sırası: önce bağımsız mediaUrl (sheet'ten), yoksa eski
   // videoUrl/passiveVideo alanları — böylece daha önce elle girilmiş
@@ -96,25 +148,33 @@ export function AudioView({ unit, onBack }: { unit: Unit; onBack: () => void }) 
     return (
       <div className="anim-slide-down" style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '720px' }}>
         <BackBtn onClick={onBack} label={unit.title} />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: MODULE_META.audio.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>🎧</div>
-          <div>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '26px', fontWeight: 700, margin: 0 }}>Audio / Video</h2>
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted-foreground)' }}>{unit.title} · Watch the video</p>
-          </div>
-        </div>
+        {head(pass === 'first' ? 'Watch it through first' : 'Watch the video')}
 
         <video
           ref={videoRef}
           src={src}
-          controls
+          controls={pass !== 'first'}
           controlsList="nodownload noplaybackrate"
-          onTimeUpdate={e => setTime(e.currentTarget.currentTime)}
+          onTimeUpdate={e => {
+            const v = e.currentTarget
+            if (pass === 'first' && v.currentTime > maxT.current + 0.5) { v.currentTime = maxT.current; return }
+            noteTime(v.currentTime)
+          }}
+          onEnded={() => (pass === 'first' ? finishFirst() : finishSecond())}
           style={{ width: '100%', borderRadius: '16px', background: '#000' }}
         />
 
-        {subtitleSegments.length > 0 && (
+        {pass === 'first' && (
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button type="button" onClick={() => { const v = videoRef.current; if (v) v.currentTime = Math.max(0, v.currentTime - 10) }}
+              style={{ padding: '10px 16px', borderRadius: '12px', border: '1px solid var(--border)', background: 'var(--card)', fontSize: '14px', cursor: 'pointer' }}>↺ 10s</button>
+            <button type="button" onClick={() => { const v = videoRef.current; if (!v) return; if (v.paused) void v.play().catch(() => {}); else v.pause() }}
+              style={{ padding: '10px 18px', borderRadius: '12px', border: 'none', background: 'var(--primary)', color: '#fff', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>Play / Pause</button>
+          </div>
+        )}
+        {againBtn}
+
+        {subsOn && subtitleSegments.length > 0 && (
           <SyncedSubtitles
             segments={subtitleSegments}
             currentTime={time}
@@ -128,14 +188,7 @@ export function AudioView({ unit, onBack }: { unit: Unit; onBack: () => void }) 
   return (
     <div className="anim-slide-down" style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '720px' }}>
       <BackBtn onClick={onBack} label={unit.title} />
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: MODULE_META.audio.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>🎧</div>
-        <div>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '26px', fontWeight: 700, margin: 0 }}>Audio / Video</h2>
-          <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted-foreground)' }}>{unit.title} · Listening practice</p>
-        </div>
-      </div>
+      {head(pass === 'first' ? 'Listen through first' : 'Listening practice')}
 
       {/* Visual player card — gerçek süre aşağıdaki oynatıcıda, dosya
           yüklenince kendiliğinden görünüyor; burada sabit bir süre yazmıyoruz. */}
@@ -149,16 +202,19 @@ export function AudioView({ unit, onBack }: { unit: Unit; onBack: () => void }) 
         <p style={{ margin: 0, fontSize: '13px', opacity: 0.65, fontFamily: 'var(--font-mono)' }}>Listening</p>
       </div>
 
-      <MiniPlayer ref={playerRef} audioUrl={src} onTime={setTime} showTranscript={showTranscript} onToggleTranscript={unit.transcript ? () => setShowTranscript(t => !t) : undefined} />
+      <MiniPlayer ref={playerRef} audioUrl={src} onTime={noteTime} noForward={pass === 'first'}
+        showTranscript={showTranscript} onToggleTranscript={unit.transcript && pass !== 'first' ? () => setShowTranscript(t => !t) : undefined} />
 
-      {showTranscript && unit.transcript && (
+      {againBtn}
+
+      {showTranscript && unit.transcript && pass !== 'first' && (
         <div className="anim-slide-down" style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '14px', padding: '20px 24px' }}>
           <p style={{ margin: '0 0 8px', fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Transcript</p>
           <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.8, color: 'var(--foreground)' }}>{unit.transcript}</p>
         </div>
       )}
 
-      {subtitleSegments.length > 0 && (
+      {subsOn && subtitleSegments.length > 0 && (
         <SyncedSubtitles
           segments={subtitleSegments}
           currentTime={time}

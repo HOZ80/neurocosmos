@@ -42,6 +42,10 @@ import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } fr
 import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
 import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './dictationCheck'
 import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsStore'
+import { SceneBalloons } from './app/SceneBalloons'
+import { BALLOON_CSS } from './app/balloonCss'
+import { sceneMode, useTwoPassScene } from './app/scenePlay'
+import type { KBalloonRow } from './app/sheetParsers'
 import { LunaRig, RigPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
 import type { LunaPose } from './Luna'
 import { OrkaRig, orkaSqueak, ORKA_RATIO } from './Orka'
@@ -2002,7 +2006,7 @@ const KS_CSS = `
 .ks-stage>*{position:relative;z-index:1}
 .ks-spic{position:relative;display:grid;place-items:center;width:250px;height:250px}
 .ks-spic .glow{position:absolute;inset:0;border:2px dashed rgba(78,126,78,.38);border-radius:50%;background:radial-gradient(circle,rgba(255,244,182,.75),transparent 62%)}
-.ks-spic img{position:relative;width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 15px 10px rgba(62,89,52,.2))}
+.ks-spic>img{position:relative;width:180px;height:180px;object-fit:contain;filter:drop-shadow(0 15px 10px rgba(62,89,52,.2))}
 .ks-kw{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:6px 14px 5px 10px;border:2px solid #fff;border-radius:99px;background:#edb84a;color:#4a3208;font:600 18px 'Fredoka',sans-serif;box-shadow:0 6px 14px rgba(60,40,10,.25);cursor:pointer;white-space:nowrap}
 .ks-kw.in{position:static;transform:none}
 .ks-kwx{color:#c0622f}
@@ -2017,6 +2021,13 @@ const KS_CSS = `
 .ks-vid video{display:block;width:100%;max-height:52vh;background:#000}
 .ks-vph{display:grid;place-items:center;aspect-ratio:16/9;background:radial-gradient(circle at 50% 45%,#3b5a4c,#18261f);color:#d9e8dd;font-weight:800}
 .ks-vplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:74px;height:74px;border:0;border-radius:50%;background:rgba(255,253,244,.94);color:#245e4a;box-shadow:0 8px 20px rgba(0,0,0,.3);cursor:pointer}
+/* Sahne: sesle akan görseller + konuşma balonları */
+.ks-scw{position:relative;width:min(100%,640px);max-height:52vh;border-radius:22px;overflow:hidden;background:#13251c;border:4px solid #fff;box-shadow:0 14px 30px rgba(20,50,35,.28);--head:'Baloo 2',system-ui,sans-serif;--ac:#1d7a57;--sun:#FFD95A}
+.ks-simg{display:block;width:100%;height:100%;object-fit:contain}
+.ks-smas{display:grid;place-items:center;width:100%;height:100%}
+.ks-smas>img{width:58%;max-height:84%;object-fit:contain}
+.ks-smas>span{position:relative;width:46%;height:76%}
+.ks-sub{margin:2px 0 0;max-width:34ch;font-weight:800;font-size:clamp(17px,4.2vw,26px);line-height:1.3;color:#1d3a2a}
 /* Shadowing / Dictation / Drill / Çeviri */
 .ks-player{display:flex;align-items:center;gap:14px;margin-top:16px;padding:12px 16px;border:1px solid #cfe0d1;border-radius:20px;background:#f1f8ef}
 .ks-pbtn{display:grid;place-items:center;flex:none;width:54px;height:54px;padding:0;border:0;border-radius:50%;background:#245e4a;color:#fff;box-shadow:0 6px 14px rgba(35,88,63,.25);cursor:pointer}
@@ -2092,7 +2103,7 @@ const KS_CSS = `
  .ks-in{height:100dvh;min-height:560px}
  .ks-lay{flex:1;min-height:0}
 }
-@media (max-height:760px){.ks-spic{width:170px;height:170px}.ks-spic img{width:120px;height:120px}.ks-stage{padding:18px 20px 24px;gap:10px}}
+@media (max-height:760px){.ks-spic{width:170px;height:170px}.ks-spic>img{width:120px;height:120px}.ks-stage{padding:18px 20px 24px;gap:10px}}
 @media (max-width:860px){
  .ks-in{padding:14px 14px 20px}
  .ks-lay{grid-template-columns:1fr;gap:14px;flex:none}
@@ -2103,7 +2114,7 @@ const KS_CSS = `
  .ks-work{overflow:visible;padding:20px 18px}
  .ks-body{overflow:visible;padding-right:0}
  .ks-stage{padding:18px 14px 26px;border-radius:26px;gap:12px}
- .ks-spic{width:190px;height:190px}.ks-spic img{width:140px;height:140px}
+ .ks-spic{width:190px;height:190px}.ks-spic>img{width:140px;height:140px}
  .ks-tr{font-size:16px}
 }
 @media (max-width:520px){
@@ -2121,7 +2132,7 @@ const KS_CSS = `
 }
 @media (prefers-reduced-motion: reduce){.ks-mic.on,.ks-orb.on,.ks-player.on .ks-wave i{animation:none}}
 `
-function KsStyle() { const ocean = useOcean(); return <style>{themedCss(KS_CSS, ocean)}</style> }
+function KsStyle() { const ocean = useOcean(); return <style>{themedCss(KS_CSS, ocean) + BALLOON_CSS}</style> }
 
 const KS_SPK = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>
 const ksMic = (s: number) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
@@ -2476,103 +2487,102 @@ function KwChip({ w, inline }: { w: string; inline?: boolean }) {
     </button>
   )
 }
-function KidsListen({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
+function KidsListen({ topic, m, step, onBack, onDone, balloons = [] }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void; balloons?: KBalloonRow[] }) {
   const { url, segments } = topic.listen
-  const isVideo = /\.(mp4|mov|webm|m4v)(\?|$)/i.test(url)
-  const lines = segments.map(s => {
+  // Konuşmacı adı ("Ömür: ...") altyazıda gösterilmez
+  const segs = useMemo(() => segments.map(s => {
     const mm = s.text.match(/^([^:]{1,24}):\s+(.+)$/)
-    return { who: mm ? mm[1].trim() : '', en: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', kw: (s.kw ?? '').trim(), pic: (s.pic ?? '').trim(), start: s.start, end: s.end }
-  })
-  const audio = useKidsAudio()
-  const vref = useRef<HTMLVideoElement>(null)
-  const raf = useRef(0)
+    return { start: s.start, end: s.end, text: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', kw: (s.kw ?? '').trim(), pic: (s.pic ?? '').trim(), who: mm ? mm[1].trim() : '' }
+  }), [segments])
+  const mode = sceneMode(url, segs)
   const counted = useRef(false)
-  const [i, setI] = useState(0)
-  const [fin, setFin] = useState(false)
-  const [vplaying, setVplaying] = useState(false)
   const [burst, setBurst] = useState(0)
-  useEffect(() => () => { cancelAnimationFrame(raf.current); try { window.speechSynthesis.cancel() } catch { /* yok */ } }, [])
+  const [aspect, setAspect] = useState(16 / 9)
   const stat = () => { if (!counted.current) { counted.current = true; activityStat('audio', st => bump(st, 'plays')) } }
-  function playAt(k: number) {
-    const L = lines[k]
-    if (!L) return
-    stat()
-    if (isVideo) {
-      const v = vref.current
-      if (!v) return
-      cancelAnimationFrame(raf.current)
-      v.currentTime = L.start
-      void v.play().catch(() => undefined)
-      const tick = () => { if (v.paused) return; if (v.currentTime >= L.end - 0.03) { v.pause(); return } raf.current = requestAnimationFrame(tick) }
-      raf.current = requestAnimationFrame(tick)
-    } else if (url) void audio.play(url, L.start, L.end)
-    else sayEn(L.en, 0.85)
-  }
-  function stopAll() { audio.stop(); cancelAnimationFrame(raf.current); vref.current?.pause(); try { window.speechSynthesis.cancel() } catch { /* yok */ } }
-  function goTo(k: number) { setI(k); playAt(k) }
-  function finish() { stopAll(); setFin(true); setBurst(Date.now()); onDone() }
-  const L = lines[i]
-  const dots = <span className="ks-dots2" style={{ justifyContent: 'center', marginTop: 0 }} aria-hidden="true">{lines.map((_, j) => <i key={j} className={j === i && !fin ? 'on' : j < i || fin ? 'past' : ''} />)}</span>
-  // Altyazısı olmayan video: baştan sona oynar, sonunda biter
-  if (!lines.length) {
+
+  const sp = useTwoPassScene({
+    segs,
+    secondRequired: true,   // çocukta 2. izleme zorunlu: durak onunla biter
+    onFirstDone: () => activityStat('audio', st => bump(st, 'ilk_izleme')),
+    onSecondDone: () => { activityStat('audio', st => bump(st, 'altyazili_izleme')); setBurst(Date.now()); onDone() },
+  })
+  // Karttan çıkarken sesi kes (stop sabit bir işlev; her çizimde çalışmaz)
+  useEffect(() => sp.stop, [sp.stop])
+
+  // Ne ses ne video: kart boş
+  if (!url) {
     return (
-      <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title} step={step} onBack={() => { stopAll(); onBack() }}>
+      <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title} step={step} onBack={() => { sp.stop(); onBack() }}>
         <section className="ks-stage">
-          {url
-            ? <div className="ks-vid">{isVideo ? <video src={url} controls playsInline onPlay={stat} onEnded={finish} /> : <audio src={url} controls onPlay={stat} onEnded={finish} style={{ width: '100%' }} />}</div>
-            : <div className="ks-vid"><div className="ks-vph">Sahne buraya gelecek</div></div>}
-          {fin && <KsDone title="Sonuna kadar izledin!" lines={[]} onBack={onBack} />}
+          <div className="ks-scw" style={{ aspectRatio: '16 / 9' }}>
+            <span className="ks-smas">{m.rig ? <span><PetFigure m={m} /></span> : <img src={IMG(m.base)} alt="" />}</span>
+          </div>
+          <p className="ks-sub">Sahne buraya gelecek</p>
         </section>
-        <Confetti burst={burst} />
       </KsShell>
     )
   }
+
+  // Şu an ekranda duran resim: cümlenin kendi resmi yoksa bir önceki resim kalır
+  let picFrom = 0, pic = ''
+  for (let k = Math.max(0, sp.si); k >= 0; k--) { const p = segs[k]?.pic ?? ''; if (p) { pic = p; picFrom = k; break } }
+  let picTo = segs.length - 1
+  for (let k = picFrom + 1; k < segs.length; k++) if (segs[k].pic) { picTo = k - 1; break }
+  // Bu resme ait balonlar (balon yazı demek: yalnızca 2. izlemede)
+  const items = sp.showText && mode === 'gorsel'
+    ? balloons.filter(b => b.sentence - 1 >= picFrom && b.sentence - 1 <= picTo).map(b => ({ sentence: b.sentence, text: b.text, x: b.x, y: b.y, tail: b.tail }))
+    : []
+
+  const media = mode === 'video'
+    ? <video ref={sp.ref as React.RefObject<HTMLVideoElement>} src={url} playsInline preload="metadata"
+        onPlay={() => { stat(); sp.onPlay() }} onPause={sp.onPause} onEnded={sp.onEnded} />
+    : <audio ref={sp.ref as React.RefObject<HTMLAudioElement>} src={url} preload="metadata"
+        onPlay={() => { stat(); sp.onPlay() }} onPause={sp.onPause} onEnded={sp.onEnded} />
+
+  const seg = sp.seg
+  const done = sp.phase === 'done'
   return (
-    <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title} step={fin ? `${lines.length} / ${lines.length}` : `${i + 1} / ${lines.length}`} onBack={() => { stopAll(); onBack() }}>
+    <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title}
+      note={sp.phase === 'first' ? 'Önce sadece izle ve dinle.' : sp.phase === 'offer' ? 'Şimdi yazılarıyla izle.' : ''}
+      step={step} onBack={() => { sp.stop(); onBack() }}>
       <section className="ks-stage">
-        {isVideo && (
-          <div className="ks-vid">
-            <video ref={vref} src={url} playsInline preload="metadata" onPlay={() => setVplaying(true)} onPause={() => setVplaying(false)} />
-            {!vplaying && !fin && <button type="button" className="ks-vplay" onClick={() => playAt(i)} aria-label="Bu cümleyi oynat"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5Z" /></svg></button>}
-          </div>
-        )}
-        {dots}
-        {fin ? (
-          <KsDone title="Sonuna kadar izledin!" lines={[]} onAgain={() => { setFin(false); goTo(0) }} onBack={onBack} />
-        ) : L && (
-          <>
-            {/* Cümlenin resmi (sahne_gorseller; boşsa maskot) + anahtar kelime etiketi (sahne_kelimeler) */}
-            {!isVideo && (
-              <div className="ks-spic"><span className="glow" />{L.pic || !m.rig
-                ? <img key={L.pic || 'm'} src={L.pic ? picSrc(L.pic) : IMG(m.base)} alt="" />
-                : <span style={{ position: 'relative', width: 180, height: 180 }}><PetFigure m={m} /></span>}
-                {L.kw && <KwChip w={L.kw} />}
+        {mode === 'video'
+          ? <div className="ks-vid">{media}</div>
+          : (
+            <>
+              {media}
+              <div className="ks-scw" style={{ aspectRatio: String(aspect) }}>
+                {mode === 'gorsel' && pic
+                  ? <img className="ks-simg" src={picSrc(pic)} alt="" onLoad={e => { const t = e.currentTarget; if (t.naturalWidth && t.naturalHeight) setAspect(t.naturalWidth / t.naturalHeight) }} />
+                  : <span className="ks-smas">{m.rig ? <span><PetFigure m={m} /></span> : <img src={IMG(m.base)} alt="" />}</span>}
+                {items.length > 0 && (
+                  <SceneBalloons items={items} sentences={segs.map(s => s.text)}
+                    reached={{ si: sp.si, wi: sp.wi }} active={{ si: sp.si, wi: sp.wi }} wordMode aspect={aspect} />
+                )}
               </div>
-            )}
-            {L.who && <span className="ks-who">{L.who.toLocaleUpperCase('tr')}</span>}
-            <h2 className="ks-en">{markKw(L.en, L.kw)}</h2>
-            {isVideo && L.kw && <KwChip w={L.kw} inline />}
-            {L.tr && <p className="ks-tr">{L.tr}</p>}
-            <div className="ks-btns">
-              {isVideo
-                ? <>
-                  <button type="button" className="ks-sbtn" disabled={i === 0} onClick={() => goTo(i - 1)}>‹ Önceki</button>
-                  <button type="button" className="ks-sbtn" onClick={() => playAt(i)}>↻ Tekrar dinle</button>
-                </>
-                : <>
-                  <button type="button" className="ks-ibtn" disabled={i === 0} onClick={() => goTo(i - 1)} aria-label="Önceki cümle">‹</button>
-                  <button type="button" className="ks-sbtn" onClick={() => playAt(i)}>{KS_SPK} Dinle</button>
-                </>}
-              <button type="button" className="ks-btn" onClick={() => (i < lines.length - 1 ? goTo(i + 1) : finish())}>{i < lines.length - 1 ? 'Devam et ›' : 'Bitir ›'}</button>
-            </div>
-          </>
+            </>
+          )}
+
+        {/* 1. izlemede hiç yazı yok; altyazı 2. izlemede çıkar */}
+        {sp.showText && seg && <p className="ks-sub">{seg.text}</p>}
+
+        {done ? (
+          <KsDone title="Hikâyeyi bitirdin!" lines={[]} onAgain={() => sp.replay()} onBack={onBack} />
+        ) : sp.phase === 'offer' ? (
+          <div className="ks-btns">
+            <button type="button" className="ks-btn" onClick={sp.startSecond}>Altyazılı izle ›</button>
+          </div>
+        ) : (
+          <div className="ks-btns">
+            <button type="button" className="ks-ibtn" onClick={sp.back10} aria-label="10 saniye geri">‹10</button>
+            <button type="button" className="ks-sbtn" onClick={sp.toggle}>{sp.playing ? '⏸ Durdur' : '▶ Oynat'}</button>
+          </div>
         )}
       </section>
       <Confetti burst={burst} />
     </KsShell>
   )
 }
-
 // ═══ SHADOWING ═════════════════════════════════════════════════════════════
 function KidsShadowing({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void }) {
   const { url, segments, clips } = topic.shadowing
@@ -3080,11 +3090,12 @@ export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
   )
 }
 
-function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', childView = false, onBrain, onMemory, onExit, homeScroll, mascotRows, giftRows }: {
+function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', childView = false, onBrain, onMemory, onExit, homeScroll, mascotRows, giftRows, balloonRows }: {
   childName: string
   childArea: ChildArea
   mascotRows?: KMascotRow[]   // Sheets "maskot" (yoksa hazır liste)
   giftRows?: KGiftRow[]       // Sheets "hediyeler" (yoksa hazır liste)
+  balloonRows?: KBalloonRow[] // Sheets "balonlar" (isteğe bağlı; yoksa Sahne balonsuz)
   account: Account
   topics: KidsTopic[]
   deps: KidsDeps
@@ -3241,7 +3252,8 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
     const stops = tInf?.stops ?? []
     const step = `${Math.max(1, stops.indexOf(k) + 1)} / ${Math.max(1, stops.length)}`
     const screen = k === 'grammar' ? <KidsGrammar topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
-      : k === 'listen' ? <KidsListen topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
+      : k === 'listen' ? <KidsListen topic={topic} m={m} step={step} onBack={back} onDone={onDone}
+        balloons={(balloonRows ?? []).filter(b => b.unite.trim().toLocaleLowerCase('tr') === topic.id.trim().toLocaleLowerCase('tr'))} />
       : k === 'dictation' ? <KidsDictation topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
       : k === 'drill' ? <KidsDrill topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} />
       : k === 'translate' ? <KidsDrill key="translate" topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} card="translate" />
