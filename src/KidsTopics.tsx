@@ -44,7 +44,7 @@ import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './d
 import { readKidsLocal, loadKidsProgress, saveKidsStep, stepKey } from './kidsStore'
 import { SceneBalloons } from './app/SceneBalloons'
 import { BALLOON_CSS } from './app/balloonCss'
-import { sceneMode, useTwoPassScene } from './app/scenePlay'
+import { sceneMode, useTwoPassScene, buildSlides, useSlideScene } from './app/scenePlay'
 import type { KBalloonRow } from './app/sheetParsers'
 import { LunaRig, RigPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
 import type { LunaPose } from './Luna'
@@ -2487,7 +2487,96 @@ function KwChip({ w, inline }: { w: string; inline?: boolean }) {
     </button>
   )
 }
-function KidsListen({ topic, m, step, onBack, onDone, balloons = [] }: { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void; balloons?: KBalloonRow[] }) {
+type KListenProps = { topic: KidsTopic; m: Mascot; step: string; onBack: () => void; onDone: () => void; balloons?: KBalloonRow[] }
+// Sahne kartı: görselli sahne KARE KARE (KidsSlides), video ve maskotlu sahne akarak (KidsListenFlow)
+function KidsListen(props: KListenProps) {
+  const { url, segments } = props.topic.listen
+  return url && sceneMode(url, segments) === 'gorsel' ? <KidsSlides {...props} /> : <KidsListenFlow {...props} />
+}
+
+// ── Kareli sahne (11 Aralık): çocuk kareleri "İleri" ile kendisi geçer ──
+// Kareler tablodan: Units › sahne_gorseller (bkz. app/scenePlay.ts buildSlides)
+function KidsSlides({ topic, m, step, onBack, onDone, balloons = [] }: KListenProps) {
+  const { url, segments } = topic.listen
+  // Konuşmacı adı ("Ömür: ...") altyazıda gösterilmez
+  const segs = useMemo(() => segments.map(s => {
+    const mm = s.text.match(/^([^:]{1,24}):\s+(.+)$/)
+    return { start: s.start, end: s.end, text: mm ? mm[2].trim() : s.text, tr: s.tr ?? '', kw: (s.kw ?? '').trim(), pic: (s.pic ?? '').trim(), who: mm ? mm[1].trim() : '' }
+  }), [segments])
+  const slides = useMemo(() => buildSlides(segs), [segs])
+  const counted = useRef(false)
+  const [burst, setBurst] = useState(0)
+  const [aspect, setAspect] = useState(16 / 9)
+  const [loaded, setLoaded] = useState('') // en son yüklenen resmin adresi
+  const stat = () => { if (!counted.current) { counted.current = true; activityStat('audio', st => bump(st, 'plays')) } }
+
+  const sp = useSlideScene({
+    segs, slides,
+    onFirstDone: () => activityStat('audio', st => bump(st, 'ilk_izleme')),
+    onSecondDone: () => { activityStat('audio', st => bump(st, 'altyazili_izleme')); setBurst(Date.now()); onDone() },
+  })
+
+  const sl = sp.slide
+  const src = sl && sl.pic ? picSrc(sl.pic) : ''
+  const ready = !src || loaded === src
+  // Resim ekrana gelince karenin sesi başlar (görsel sesin gerisinde kalmasın)
+  useEffect(() => { if (ready) sp.playIfWanted() }, [ready, sp.playIfWanted])
+  // Bir sonraki karenin resmini önceden indir
+  useEffect(() => {
+    const n = slides[sp.idx + 1]
+    if (n?.pic) { const im = new Image(); im.src = picSrc(n.pic) }
+  }, [slides, sp.idx])
+
+  // Bu kareye ait balonlar (balon yazı demek: yalnızca 2. izlemede)
+  const items = sp.showText && sl
+    ? balloons.filter(b => b.sentence - 1 >= sl.from && b.sentence - 1 <= sl.to).map(b => ({ sentence: b.sentence, text: b.text, x: b.x, y: b.y, tail: b.tail }))
+    : []
+  const done = sp.phase === 'done'
+  const onLast = sp.idx === sp.last
+  return (
+    <KsShell topic={topic} card="listen" eyebrow="1. SAHNE · HİKÂYEYİ İZLE VE DİNLE" title={topic.title}
+      note={sp.phase === 'first' ? 'Önce sadece izle ve dinle.' : sp.phase === 'offer' ? 'Şimdi yazılarıyla izle.' : ''}
+      step={step} onBack={() => { sp.pause(); onBack() }}>
+      <section className="ks-stage">
+        <audio ref={sp.ref} src={url} preload="auto" onPlay={sp.onPlay} onPause={sp.onPause} />
+        <div className="ks-scw" style={{ aspectRatio: String(aspect) }}>
+          {src
+            ? <img className="ks-simg" src={src} alt=""
+                onLoad={e => { const t = e.currentTarget; if (t.naturalWidth && t.naturalHeight) setAspect(t.naturalWidth / t.naturalHeight); setLoaded(src) }}
+                onError={() => setLoaded(src)} />
+            : <span className="ks-smas">{m.rig ? <span><PetFigure m={m} /></span> : <img src={IMG(m.base)} alt="" />}</span>}
+          {items.length > 0 && (
+            <SceneBalloons items={items} sentences={segs.map(s => s.text)}
+              reached={{ si: sp.si, wi: sp.wi }} active={{ si: sp.si, wi: sp.wi }} wordMode aspect={aspect} />
+          )}
+        </div>
+
+        {/* 1. izlemede hiç yazı yok; altyazı 2. izlemede çıkar */}
+        {sp.showText && sp.seg && <p className="ks-sub">{sp.seg.text}</p>}
+
+        {done ? (
+          <KsDone title="Hikâyeyi bitirdin!" lines={[]} onAgain={sp.replay} onBack={onBack} />
+        ) : !sp.started ? (
+          <div className="ks-btns">
+            <button type="button" className="ks-btn" onClick={() => { stat(); sp.begin() }}>▶ Başla</button>
+          </div>
+        ) : (
+          <div className="ks-btns">
+            <button type="button" className="ks-ibtn" onClick={sp.prev} disabled={sp.idx === 0} aria-label="Önceki kare">‹</button>
+            <button type="button" className="ks-sbtn" onClick={sp.playing ? sp.pause : sp.replaySlide}>{sp.playing ? '⏸ Durdur' : '↻ Tekrar dinle'}</button>
+            {!onLast && <button type="button" className="ks-btn" onClick={sp.next} disabled={!sp.canNext}>İleri ›</button>}
+            {onLast && sp.phase === 'offer' && <button type="button" className="ks-btn" onClick={sp.startSecond}>Altyazılı izle ›</button>}
+            {onLast && sp.phase === 'second' && <button type="button" className="ks-btn fin" onClick={sp.finishSecond}>Bitir ✓</button>}
+          </div>
+        )}
+      </section>
+      <Confetti burst={burst} />
+    </KsShell>
+  )
+}
+
+// ── Akan sahne: video ya da maskotlu ses (10 Aralık düzeni, değişmedi) ──
+function KidsListenFlow({ topic, m, step, onBack, onDone, balloons = [] }: KListenProps) {
   const { url, segments } = topic.listen
   // Konuşmacı adı ("Ömür: ...") altyazıda gösterilmez
   const segs = useMemo(() => segments.map(s => {
