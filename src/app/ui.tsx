@@ -161,14 +161,12 @@ export function renderInlineMarkup(text: string): React.ReactNode[] {
       parts.push(<span key={key++} style={{ fontSize: '11px', color: 'var(--muted-foreground)' }}>{token.slice(1, -1)}</span>)
     } else if (token.startsWith('[[') && token.endsWith(']]')) {
       const inner = token.slice(2, -2)
+      // Cümle düz satır içi akar (araya boşluk girmez: "want ?" hatası buradan
+      // geliyordu); düğme cümlenin sonunda, dokunma alanı 44×44 (index.css .nc-say).
       parts.push(
-        <span key={key++} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+        <span key={key++}>
           {renderInlineMarkup(inner)}
-          <button
-            onClick={() => speakEnglish(inner)}
-            aria-label="Dinle"
-            style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px', padding: '0 2px', lineHeight: 1 }}
-          >🔊</button>
+          <button type="button" className="nc-say" onClick={() => speakEnglish(inner)} aria-label="Dinle">🔊</button>
         </span>
       )
     } else if (token.startsWith('*') && token.endsWith('*')) {

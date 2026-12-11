@@ -109,3 +109,49 @@ input[type=range] { accent-color: var(--primary); cursor: pointer; }
 .nc-mybrain-btn { animation: mybrain-glow 3.4s ease-in-out infinite; transition: transform 0.15s ease, filter 0.15s ease; }
 .nc-mybrain-btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
 @media (prefers-reduced-motion: reduce) { .nc-mybrain-btn { animation: none; box-shadow: 0 2px 8px rgba(79,70,229,0.28); } }
+
+/* ─── Yetişkin gramer kartı (çocuk kartındaki düzenin mor paletli hâli) ─── */
+/* 🔊 düğmesi: simge küçük, dokunma alanı en az 44×44 (görünmez dış halka) */
+.nc-say { position: relative; display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: 6px; vertical-align: middle; border: 0; border-radius: 8px; background: #f1f2f9; color: #7b7fa0; font-size: 13px; line-height: 1; cursor: pointer; transition: background 0.15s; }
+.nc-say::after { content: ''; position: absolute; inset: -7px; }
+.nc-say:hover { background: #e3e5f3; }
+.nc-say:active { transform: scale(0.93); }
+
+/* Hedef yapı kutusu: (= büyük | açıklama =), iki bölme için || */
+.nc-target { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: #f1efff; border: 1px solid #ddd8fb; border-radius: 18px; padding: 26px 20px; margin: 4px 0 14px; text-align: center; }
+.nc-target-col { padding: 0 10px; min-width: 0; }
+.nc-target-col + .nc-target-col { border-left: 1px solid #ddd8fb; }
+.nc-target-big { font-family: var(--font-display); font-size: 38px; font-weight: 700; color: #5b4ef0; letter-spacing: -1px; line-height: 1.15; overflow-wrap: anywhere; }
+.nc-target.two .nc-target-big { font-size: 25px; letter-spacing: -0.5px; }
+.nc-target-sub { margin-top: 8px; font-size: 14.5px; font-weight: 500; color: #7b7fa0; }
+
+/* Chip satırı: << Kim? | Fiil || Kim? | Fiil >> */
+.nc-chips { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 9px; margin: 10px 0 14px; }
+.nc-chip-grp { display: flex; align-items: flex-start; gap: 9px; }
+.nc-chip-w { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.nc-chip { padding: 12px 17px; border-radius: 12px; font-size: 15.5px; font-weight: 700; white-space: nowrap; }
+.nc-chip.who { background: #eeecfd; color: #3b3878; }
+.nc-chip.verb { background: #fdf0da; color: #8a6420; }
+.nc-chip-l { font-size: 10.5px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: #a2a5b8; }
+.nc-chip-slash { padding: 10px 2px 0; color: #c9ccdd; font-size: 20px; }
+
+/* İPUCU (amber) ve DİKKAT (kırmızı) bantları */
+.nc-band { border-radius: 13px; padding: 13px 16px; margin: 12px 0 6px; font-size: 15px; line-height: 1.65; }
+.nc-band.hint { background: #fdf7e9; }
+.nc-band.warn { background: #fdeeeb; }
+.nc-band-tag { display: inline-block; margin-right: 9px; padding: 4px 9px; border-radius: 7px; color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: 0.6px; vertical-align: 2px; }
+.nc-band.hint .nc-band-tag { background: #eab63f; }
+.nc-band.warn .nc-band-tag { background: #d9634a; }
+.nc-band-line { margin: 6px 0 0; }
+.nc-band-bad { color: #b4563f; text-decoration: line-through; opacity: 0.8; }
+
+@media (max-width: 620px) {
+  .nc-say { width: 36px; height: 36px; font-size: 15px; }
+  .nc-say::after { inset: -4px; }
+  .nc-target { padding: 20px 14px; }
+  .nc-target-big { font-size: 29px; }
+  .nc-target.two { grid-auto-flow: row; gap: 16px; }
+  .nc-target.two .nc-target-col + .nc-target-col { border-left: 0; border-top: 1px solid #ddd8fb; padding-top: 16px; }
+  .nc-target.two .nc-target-big { font-size: 22px; }
+  .nc-chip { font-size: 15px; padding: 11px 14px; }
+}

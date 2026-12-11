@@ -244,22 +244,129 @@ export function GrammarView({ unit, question, onBack, grammarBlocks, grammarSlot
   )
 }
 
+// ─── Yetişkin gramer kartının özel satırları ──────────────────────────────────
+// (= want | istemek =)                      → hedef yapı kutusu ("|" büyük yazı / açıklama)
+// (= want + isim | … || want to + fiil | … =) → iki bölmeli kutu ("||" böler)
+// << I · you · we · they | want || he · she | wants >> → Kim? / Fiil hap satırı
+// **İpucu:** …   → amber bant      **Dikkat!** … → kırmızı bant; hemen altındaki
+// ✗ / ✓ ile biten satırlar bandın içine girer, ✗ olan üstü çizili yazılır.
+// "(( ))" görsel çağırmaya ayrılmış, ona dokunulmadı.
+
+// Bölüm ayracı: satırda yalnız "---" (baştaki/sondaki boşluk sayılmaz). Google
+// Sheets "---"yu tek bir uzun tireye çevirebildiği için o da kabul edilir.
+const isSectionBreak = (line: string) => /^(-{3,}|[–—])$/.test(line.trim())
+
+function splitPair(part: string): [string, string] {
+  const i = part.indexOf('|')
+  return i < 0 ? [part.trim(), ''] : [part.slice(0, i).trim(), part.slice(i + 1).trim()]
+}
+
+function TargetBox({ body }: { body: string }) {
+  const cols = body.split('||').map(splitPair).filter(([big]) => big)
+  if (!cols.length) return null
+  return (
+    <div className={'nc-target' + (cols.length > 1 ? ' two' : '')}>
+      {cols.map(([big, sub], i) => (
+        <div key={i} className="nc-target-col">
+          <div className="nc-target-big">{renderInlineMarkup(big)}</div>
+          {sub && <div className="nc-target-sub">{renderInlineMarkup(sub)}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ChipRow({ body }: { body: string }) {
+  const groups = body.split('||').map(splitPair).filter(([who, verb]) => who || verb)
+  if (!groups.length) return null
+  return (
+    <div className="nc-chips">
+      {groups.map(([who, verb], i) => (
+        <span key={i} className="nc-chip-grp">
+          {i > 0 && <span className="nc-chip-slash" aria-hidden="true">/</span>}
+          {who && <span className="nc-chip-w"><span className="nc-chip who">{who}</span><span className="nc-chip-l">Kim?</span></span>}
+          {verb && <span className="nc-chip-w"><span className="nc-chip verb">{verb}</span><span className="nc-chip-l">Fiil</span></span>}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function BandLine({ text }: { text: string }) {
+  const t = text.trim()
+  if (/✗\s*$/.test(t)) {
+    // Yanlış örnek: üstü çizili, sesi yok (yanlış cümle seslendirilmez)
+    const plain = t.replace(/✗\s*$/, '').replace(/\[\[|\]\]|\*\*|~~|\^/g, '').trim()
+    return <p className="nc-band-line"><span className="nc-band-bad">{plain}</span> ✗</p>
+  }
+  return <p className="nc-band-line">{renderInlineMarkup(t)}</p>
+}
+
+type GLineItem =
+  | { k: 'blank' }
+  | { k: 'img'; src: string }
+  | { k: 'target'; body: string }
+  | { k: 'chips'; body: string }
+  | { k: 'band'; warn: boolean; first: string; lines: string[] }
+  | { k: 'text'; text: string }
+
+function parseSectionLines(section: string[]): GLineItem[] {
+  const out: GLineItem[] = []
+  let warnBand: Extract<GLineItem, { k: 'band' }> | null = null
+  for (const raw of section) {
+    const line = raw.trim()
+    if (!line) { warnBand = null; out.push({ k: 'blank' }); continue }
+    // DİKKAT bandının altındaki ✗ / ✓ satırları bandın içinde kalır
+    if (warnBand && /[✗✓]\s*$/.test(line)) { warnBand.lines.push(line); continue }
+    warnBand = null
+    const img = line.match(/^\(\(([^\s()]+)\)\)$/)
+    if (img) { out.push({ k: 'img', src: img[1] }); continue }
+    const tg = line.match(/^\(=(.*)=\)$/)
+    if (tg) { out.push({ k: 'target', body: tg[1] }); continue }
+    const ch = line.match(/^<<(.*)>>$/)
+    if (ch) { out.push({ k: 'chips', body: ch[1] }); continue }
+    const tip = line.match(/^\*\*\s*İpucu\s*:?\s*\*\*\s*:?\s*(.*)$/i)
+    if (tip) { out.push({ k: 'band', warn: false, first: tip[1], lines: [] }); continue }
+    const dk = line.match(/^\*\*\s*Dikkat\s*!?\s*:?\s*\*\*\s*:?\s*(.*)$/i)
+    if (dk) { warnBand = { k: 'band', warn: true, first: dk[1], lines: [] }; out.push(warnBand); continue }
+    out.push({ k: 'text', text: raw })
+  }
+  return out
+}
+
 export function GrammarSheetBlockView({ block }: { block: GrammarSheetBlock }) {
   const isHeader = block.type === 'HEADER'
   const isNote = block.type === 'NOTE'
   const bg = isHeader ? '#EEF2FF' : isNote ? 'var(--secondary)' : 'var(--card)'
   const border = isHeader ? '1px solid rgba(99,102,241,0.3)' : '1px solid var(--border)'
 
-  const sections = block.content.split('\n---\n')
+  // Satırlar ayraçta bölünür; ayraç satırının baş/son boşlukları önemsenmez
+  const sections: string[][] = [[]]
+  for (const line of block.content.split('\n')) {
+    if (isSectionBreak(line)) sections.push([])
+    else sections[sections.length - 1].push(line)
+  }
+  while (sections.length > 1 && sections[sections.length - 1].every(l => !l.trim())) sections.pop()
+  while (sections.length > 1 && sections[0].every(l => !l.trim())) sections.shift()
 
   return (
     <div style={{ background: bg, border, borderRadius: '14px', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
       {sections.map((section, si) => (
         <div key={si} style={{ borderTop: si > 0 ? '1px solid var(--border)' : 'none', paddingTop: si > 0 ? '10px' : '0' }}>
-          {section.split('\n').map((line, li) => {
-            if (!line.trim()) return <br key={li} />
-            const imgMatch = line.trim().match(/^\(\(([^\s()]+)\)\)$/)
-            if (imgMatch) {
+          {parseSectionLines(section).map((item, li) => {
+            if (item.k === 'blank') return <br key={li} />
+            if (item.k === 'target') return <TargetBox key={li} body={item.body} />
+            if (item.k === 'chips') return <ChipRow key={li} body={item.body} />
+            if (item.k === 'band') {
+              return (
+                <div key={li} className={'nc-band ' + (item.warn ? 'warn' : 'hint')}>
+                  <span className="nc-band-tag">{item.warn ? 'DİKKAT' : 'İPUCU'}</span>
+                  {item.first && renderInlineMarkup(item.first)}
+                  {item.lines.map((l, j) => <BandLine key={j} text={l} />)}
+                </div>
+              )
+            }
+            if (item.k === 'img') {
               // Kart genişliğine göre sabit 3:2 oranlı bir kutu: her görsel bu
               // orana göre kırpılıp (object-fit: cover) yerleştirilir, hiçbir
               // zaman esnetilip bozulmaz. 3:2 dışındaki oranlar (yüklenen
@@ -270,7 +377,7 @@ export function GrammarSheetBlockView({ block }: { block: GrammarSheetBlock }) {
                   style={{ width: '100%', aspectRatio: '3 / 2', borderRadius: '12px', margin: '6px 0', overflow: 'hidden' }}
                 >
                   <img
-                    src={imgMatch[1]}
+                    src={item.src}
                     alt=""
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
@@ -279,13 +386,13 @@ export function GrammarSheetBlockView({ block }: { block: GrammarSheetBlock }) {
             }
             return (
               <p key={li} style={{
-                margin: '0 0 4px',
-                fontSize: isNote ? '12px' : '14px',
+                margin: '0 0 6px',
+                fontSize: isNote ? '13px' : '16px',
                 lineHeight: 1.75,
                 color: isNote ? 'var(--muted-foreground)' : 'var(--foreground)',
                 fontStyle: isNote ? 'italic' : 'normal',
               }}>
-                {renderInlineMarkup(line)}
+                {renderInlineMarkup(item.text)}
               </p>
             )
           })}
