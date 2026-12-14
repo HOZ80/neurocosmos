@@ -1985,12 +1985,14 @@ const KS_CSS = `
 .ks-piece b{padding:11px 15px 9px;border-radius:13px;font:600 clamp(17px,1.7vw,22px) 'Fredoka',sans-serif;text-align:center;white-space:nowrap}
 .ks-piece span{color:#839189;font-size:11px;font-weight:800}
 .p-s b{color:#32634b;background:#dff0d8}.p-v b{color:#8b5e24;background:#fff0be}.p-o b{color:#476681;background:#dcecf4}.p-q b{color:#7463a8;background:#ece6fa}
-.ks-exs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px 18px;margin-top:16px}
+.ks-exs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px 22px;margin-top:16px}
+.ks-exs.qa{grid-template-columns:1fr}
 .ks-ex{display:flex;align-items:flex-start;gap:8px}
 .ks-ex>div{min-width:0}
 .ks-ex .en{font:500 19px/1.3 'Fredoka',sans-serif;color:#183a3a}
-.ks-ex .tr{font-size:13px;font-weight:700;color:#6b7c72;margin-top:1px}
-.ks-ex .an{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font:500 17px 'Fredoka',sans-serif;color:#23784a}
+.ks-ex .tr{font-size:13px;font-weight:600;font-style:italic;color:#87958c;margin-top:4px;padding-left:9px;border-left:2px solid #d6e3d1}
+.ks-ex .an{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;font:500 17px 'Fredoka',sans-serif;color:#23784a}
+.ks-ex .an>span{display:inline-flex;align-items:center;padding:3px 12px 3px 4px;border-radius:999px;background:#eef6ea;border:1px solid #d5e6cf}
 .ks-seg{display:inline-flex;align-items:center;gap:6px}
 .ks-p{margin:12px 0 0;font-size:17px;font-weight:700;line-height:1.5}
 .ks-tip{display:flex;align-items:flex-start;gap:12px;margin-top:14px;padding:12px 14px;border-radius:16px;color:#5d684e;background:#f4f2db;font-size:15px;font-weight:700;line-height:1.45}
@@ -2448,13 +2450,13 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
         <div className="ks-intro"><span className="ks-num">{ruleNo}</span><span><small>KURALA BAK</small><h2>{g.title}</h2></span><KsDots n={slides.length} i={gi} /></div>
         <RulePieces rows={g.rows} />
         {g.lines.some(l => l.k === 'ex') && (
-          <div className="ks-exs">
+          <div className={'ks-exs' + (g.lines.some(l => l.k === 'ex' && l.ans.length > 0) ? ' qa' : '')}>
             {g.lines.filter(l => l.k === 'ex').map((l, i) => l.k === 'ex' && (
               <div key={i} className="ks-ex">
                 <div>
                   <div className="en"><SayText text={l.en} /></div>
                   {l.tr && <div className="tr">{ksInline(l.tr)}</div>}
-                  {l.ans.length > 0 && <div className="an">{l.ans.map((a, j) => <span key={j}><SayText text={a} /></span>)}</div>}
+                  {l.ans.length > 0 && <div className="an">{l.ans.flatMap(a => a.split(/\s+\/\s+(?![^[]*\]\])/)).map((a, j) => <span key={j}><SayText text={a} /></span>)}</div>}
                 </div>
               </div>
             ))}
@@ -2960,6 +2962,9 @@ type PItem = { t: 'choice'; c: KChoice } | { t: 'write'; q: KDrillItem }
 const firstAlt = (e: string) => e.split('//')[0].trim()
 // Doğru cevabın tam cümlesi: seçmeli soruda boşluk doldurulmuş hâli, yazmada ilk doğru biçim
 const doneSentence = (c: PItem) => c.t === 'choice' ? c.c.q.replace(/___/g, c.c.ans).trim() : firstAlt(c.q.expected)
+// Çeviri sorusunun altındaki ipucu kutusu (target_structure): çocuk ekranında kapalı –
+// gereksiz açıklama olmasın (14 Aralık). Kod duruyor; gerekirse true yapılır.
+const KIDS_CEVIRI_IPUCU = false
 function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { topic: KidsTopic; m: Mascot; deps: KidsDeps; step: string; onBack: () => void; onDone: () => void; card?: 'drill' | 'translate' }) {
   const isTr = card === 'translate'
   const items: PItem[] = useMemo(() => (isTr
@@ -3130,7 +3135,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
                 : <div className="ks-hint">{hint.parts.map((p, k) => <span key={k} className={p.kind === 'ok' ? 'ok' : p.kind === 'hint' ? 'h' : 'm'}>{p.kind === 'ok' ? p.word : p.kind === 'hint' ? `${p.word[0]}${'_'.repeat(Math.max(1, p.word.length - 1))}` : '•'.repeat(Math.max(2, Math.min(8, p.word.length)))}</span>)}</div>)}
             </>
           )}
-          {isTr && qq.tip && <div className="ks-ttip">{KS_BRAIN}<span><SayText text={qq.tip} /></span></div>}
+          {KIDS_CEVIRI_IPUCU && isTr && qq.tip && <div className="ks-ttip">{KS_BRAIN}<span><SayText text={qq.tip} /></span></div>}
         </>
       )
     }
