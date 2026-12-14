@@ -749,6 +749,19 @@ function PlayButton({ playing, onClick, color, label, big }: { playing: boolean;
 
 // "Haritaya dön": durak ekranlarından tek dokunuşla ana haritaya (1 Aralık)
 const HomeCtx = createContext<(() => void) | null>(null)
+// Çıkış: nerede olursa olsun ilk giriş paneline (haritadaki "Çıkış" ile aynı)
+const ExitCtx = createContext<(() => void) | null>(null)
+const EXIT_ICON = <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></svg>
+function ExitButton() {
+  const exit = useContext(ExitCtx)
+  if (!exit) return null
+  return (
+    <button type="button" className="kd-tap" onClick={exit} aria-label="Çıkış" title="Çıkış"
+      style={{ width: 46, height: 46, flexShrink: 0, borderRadius: 14, background: '#FFFDF4', border: '2px solid #D5E2CC', color: '#245E4A', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+      {EXIT_ICON}
+    </button>
+  )
+}
 function HomeButton() {
   const goHome = useContext(HomeCtx)
   if (!goHome) return null
@@ -1233,7 +1246,7 @@ const FOREST_CSS = `
 .kf-unit{position:relative;min-height:100dvh;background:#2b5438}
 .kf-bg{position:fixed;inset:0;z-index:0;background:center 22%/cover no-repeat}
 .kf-unit>header,.kf-unit>.kf-ubody{position:relative;z-index:1}
-.kf-uhead{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;width:min(100% - 48px,1280px);margin:0 auto;padding:26px 0 4px}
+.kf-uhead{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:20px;width:min(100% - 48px,1280px);margin:0 auto;padding:26px 0 4px}
 .kf-uback{display:grid;place-items:center;width:52px;height:52px;padding:0;border:1px solid rgba(255,255,255,.8);border-radius:50%;color:#1d4b3b;background:rgba(255,253,244,.94);box-shadow:0 8px 18px rgba(15,48,35,.2);cursor:pointer}
 .kf-utitle{color:#fff;text-shadow:0 2px 3px rgba(10,35,22,.75),0 0 14px rgba(10,35,22,.6);min-width:0}
 .kf-utitle>small{color:#ffe7a6;font-size:12px;font-weight:800;letter-spacing:.1em}
@@ -1286,7 +1299,8 @@ const FOREST_CSS = `
 .kf-status.wait::after{content:"";position:absolute;left:34px;bottom:-11px;width:20px;height:20px;background:#fff;border-right:2px solid #edb84a;border-bottom:2px solid #edb84a;transform:rotate(45deg)}
 .kf-status.ok{border-color:#9fd3b0;background:#f3fbf5}
 @media (max-width:860px){
- .kf-uhead{grid-template-columns:auto 1fr;width:calc(100% - 28px);padding:18px 0 0}
+ .kf-uhead{grid-template-columns:auto 1fr auto;width:calc(100% - 28px);padding:18px 0 0}
+ .kf-uexit{grid-column:3;grid-row:1}
  .kf-uprog{grid-column:1/-1;min-width:0;padding:10px 14px}
  .kf-upet{display:none!important}
  .kf-ubody{grid-template-columns:1fr;gap:20px;width:calc(100% - 28px)}
@@ -1605,9 +1619,9 @@ function StopIcon({ k }: { k: KCard }) {
   return <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{p}</svg>
 }
 
-function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
+function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
   topic: KidsTopic; num: number; inf: UInfo; m: Mascot; childName: string
-  onStart: (k: KCard) => void; onBack: () => void
+  onStart: (k: KCard) => void; onBack: () => void; onExit?: () => void
 }) {
   const total = inf.stops.length
   const doneN = inf.done.length
@@ -1636,6 +1650,7 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack }: {
           <span><strong>İlerleme</strong><b>{doneN} / {total}</b></span>
           <div className="kf-ubar"><i style={{ width: `${Math.max(6, pct)}%` }} /></div>
         </div>
+        {onExit && <button type="button" className="kf-hb kf-uexit" onClick={onExit} aria-label="Çıkış" title="Çıkış">{EXIT_ICON}</button>}
       </header>
 
       <div className="kf-ubody">
@@ -1992,6 +2007,12 @@ const KS_CSS = `
 .ks-opts button.sel,.ks-big button.sel{border-color:#245e4a;background:#dcefd8;box-shadow:0 0 0 2px rgba(59,112,76,.13)}
 .ks-opts button.ok,.ks-big button.ok{border-color:#3f9a63;background:#e2f5e8;color:#1f6b42}
 .ks-opts button.no,.ks-big button.no{border-color:#f0a46c;background:#fff3e8;color:#9a4f1e;animation:ksshake .35s}
+.ks-opts button.miss{opacity:.55}
+.ks-opts button.pop{position:relative;animation:kspop .45s ease-out}
+.ks-opts button.pop::after{content:'✨';position:absolute;top:-14px;right:-8px;font-size:20px;opacity:0;animation:kssparkle .9s ease-out}
+@keyframes kspop{0%{transform:scale(1)}40%{transform:scale(1.08)}100%{transform:scale(1)}}
+@keyframes kssparkle{0%{opacity:0;transform:scale(.4)}30%{opacity:1;transform:scale(1.15)}100%{opacity:0;transform:translateY(-10px) scale(1)}}
+@media (prefers-reduced-motion: reduce){.ks-opts button.pop,.ks-opts button.pop::after{animation:none}}
 @keyframes ksshake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 .ks-hcard{margin-top:24px;padding:26px 24px;border-radius:24px;background:#eef6ea;border:2px solid #cfe3c7;text-align:center}
 .ks-hcard h2{margin:0;font:600 clamp(30px,3.4vw,42px)/1.1 'Fredoka',sans-serif;color:#245e4a}
@@ -2184,6 +2205,26 @@ function SayBtn({ text }: { text: string }) {
       onClick={() => { sayEn(text); setOn(true); window.setTimeout(() => setOn(false), 1200) }}>{KS_SPK}</button>
   )
 }
+// Doğru cevapta kısa, hafif iki notalı ses (dosya gerekmez)
+let ksAudioCtx: AudioContext | null = null
+function ksChime() {
+  try {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AC) return
+    const ctx = ksAudioCtx ?? (ksAudioCtx = new AC())
+    if (ctx.state === 'suspended') void ctx.resume()
+    const t0 = ctx.currentTime
+    ;[880, 1318.5].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = 'sine'; o.frequency.value = f
+      const st = t0 + i * 0.1
+      g.gain.setValueAtTime(0.0001, st)
+      g.gain.exponentialRampToValueAtTime(0.12, st + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.28)
+      o.connect(g); g.connect(ctx.destination); o.start(st); o.stop(st + 0.3)
+    })
+  } catch { /* ses çalmasa da olur */ }
+}
 // [[...]] parçalarının her birine 🔊 koyar; geri kalanı düz yazı
 function SayText({ text }: { text: string }) {
   const parts = text.split(/(\[\[.+?\]\])/g).filter(p => p !== '')
@@ -2234,7 +2275,7 @@ function KsShell({ topic, card, eyebrow, title, note, step, onBack, children }: 
             {note && <p>{note}</p>}
             {topic.previewTags?.[card] && <span className="ks-tag">{topic.previewTags[card]}</span>}
           </div>
-          <span className="ks-hr"><HomeButton /><span className="ks-step">{step}</span></span>
+          <span className="ks-hr"><HomeButton /><ExitButton /><span className="ks-step">{step}</span></span>
         </header>
         {children}
       </div>
@@ -2380,12 +2421,14 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
   if (!g) return null
   const ruleNo = slides.slice(0, gi + 1).filter(x => x.kind === 'rule').length
   const q = g.qs[qi]
-  const qOpen = !!q && !(res === 'ok' && qi >= g.qs.length - 1)
   const last = gi >= slides.length - 1
   const go = (d: number) => { setGi(i => Math.max(0, Math.min(slides.length - 1, i + d))); setQi(0); setSel(''); setRes('') }
-  function check() {
-    if (!q || !sel) return
-    if (sel === q.ans) { setRes('ok'); setBurst(Date.now()) } else setRes('no')
+  // Soru isteğe bağlı: dokununca sonuç hemen görünür; doğruda küçük parıltı + ses,
+  // yanlışta doğru seçenek vurgulanır (ceza yok). "İleri" hiçbir zaman kilitlenmez.
+  function pick(o: string) {
+    if (!q || res) return
+    setSel(o)
+    if (o === q.ans) { setRes('ok'); ksChime() } else setRes('no')
   }
   let main: ReactNode
   if (g.kind === 'head') {
@@ -2431,26 +2474,27 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
         {q && (
           <div className="ks-q">
             <h3>BOŞLUĞU TAMAMLA{g.qs.length > 1 ? ` · ${qi + 1} / ${g.qs.length}` : ''}</h3>
-            <p>{q.q.split('___').map((p, i, a) => <span key={i}>{p}{i < a.length - 1 && <b>{res === 'ok' ? q.ans : '___'}</b>}</span>)}</p>
+            <p>{q.q.split('___').map((p, i, a) => <span key={i}>{p}{i < a.length - 1 && <b>{res ? q.ans : '___'}</b>}</span>)}</p>
             <div className="ks-opts">
               {ksShuffle(q.opts, gi * 7 + qi).map(o => (
-                <button type="button" key={o} className={res === 'ok' && o === q.ans ? 'ok' : res === 'no' && o === sel ? 'no' : o === sel ? 'sel' : ''}
-                  onClick={() => { if (res !== 'ok') { setSel(o); setRes('') } }}>{o}</button>
+                <button type="button" key={o} className={res && o === q.ans ? 'ok' + (res === 'ok' ? ' pop' : '') : res === 'no' && o === sel ? 'miss' : ''}
+                  onClick={() => pick(o)}>{o}</button>
               ))}
             </div>
+            {res && qi < g.qs.length - 1 && (
+              <button type="button" className="ks-sbtn" style={{ marginTop: 10 }} onClick={() => { setQi(i => i + 1); setSel(''); setRes('') }}>Sıradaki soru ›</button>
+            )}
           </div>
         )}
       </>
     )
   }
-  const fb = res === 'ok' ? <span className="ks-fb ok">Harika! Doğru.</span> : res === 'no' ? <span className="ks-fb no">Neredeyse! Bir daha dene.</span> : <span className="ks-fb" />
+  const fb = res === 'ok' ? <span className="ks-fb ok">Harika! Doğru.</span> : res === 'no' ? <span className="ks-fb">Doğrusu bu.</span> : <span className="ks-fb" />
   let primary: ReactNode
-  if (q && res === 'ok' && qi < g.qs.length - 1) primary = <button type="button" className="ks-btn" onClick={() => { setQi(i => i + 1); setSel(''); setRes('') }}>Sıradaki soru ›</button>
-  else if (qOpen) primary = <button type="button" className="ks-btn" disabled={!sel || res === 'no'} onClick={check}>Kontrol et ›</button>
-  else if (last) primary = <button type="button" className="ks-btn fin" onClick={() => { setBurst(Date.now()); onDone(); window.setTimeout(onBack, 900) }}>Bitti!</button>
+  if (last) primary = <button type="button" className="ks-btn fin" onClick={() => { setBurst(Date.now()); onDone(); window.setTimeout(onBack, 900) }}>Bitti!</button>
   else primary = <button type="button" className="ks-btn" onClick={() => go(1)}>İleri ›</button>
   return (
-    <KsShell topic={topic} card="grammar" eyebrow="KURALI KEŞFET" title="Grammar" note="Kuralı öğren, sonra küçük soruyu çöz." step={step} onBack={onBack}>
+    <KsShell topic={topic} card="grammar" eyebrow="KURALI KEŞFET" title="Grammar" note="Kuralı öğren, istersen küçük soruyu dene." step={step} onBack={onBack}>
       <div className="ks-lay">
         <KsScene m={m} cap={g.today || topic.title} />
         <section className="ks-work">
@@ -3018,7 +3062,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
     const intro = cur.t === 'choice'
       ? <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>HIZLI TUR</small><h2>Doğru olanı seç</h2></span>{stars}</div>
       : isTr
-        ? <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>{inChal ? '🏅 MEYDAN OKUMA' : 'İNGİLİZCEYE ÇEVİR'}</small><h2>“{cur.q.cue}”</h2></span>{stars}</div>
+        ? <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>{inChal ? '🏅 MEYDAN OKUMA' : 'İNGİLİZCEYE ÇEVİR'}</small><h2>“<SayText text={cur.q.cue} />”</h2></span>{stars}</div>
         : <div className="ks-intro"><span className="ks-num">{run.i + 1}</span><span><small>CÜMLEYİ KUR</small><h2>Cümleyi kendin kur</h2></span>{stars}</div>
     let work: ReactNode = null
     if (cur.t === 'choice') {
@@ -3028,7 +3072,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
           <div className="ks-qcard">
             <small>{c.pic ? 'RESME BAK' : 'DOĞRU OLANI SEÇ'}</small>
             {c.pic && <img className="ks-qpic" src={picSrc(c.pic)} alt="" />}
-            <div className="ks-cue">{c.q.split('___').map((p, k, a) => <span key={k}>{p}{k < a.length - 1 && <b>{ok ? c.ans : '___'}</b>}</span>)}</div>
+            <div className="ks-cue">{c.q.split('___').map((p, k, a) => <span key={k}>{ksInline(p)}{k < a.length - 1 && <b>{ok ? c.ans : '___'}</b>}</span>)}</div>
           </div>
           <div className="ks-big">
             {ksShuffle(c.opts, run.i * 5 + 1).map(o => (
@@ -3053,7 +3097,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
             <div className="ks-qcard">
               <small>{qq.instruction.toLocaleUpperCase('tr')}</small>
               {qq.model && <div className="ks-model">Örnek: <b>{deps.renderInline(qq.model)}</b></div>}
-              <div className="ks-cue">{qq.cue}</div>
+              <div className="ks-cue"><SayText text={qq.cue} /></div>
             </div>
           )}
           {toggle}
@@ -3086,7 +3130,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
                 : <div className="ks-hint">{hint.parts.map((p, k) => <span key={k} className={p.kind === 'ok' ? 'ok' : p.kind === 'hint' ? 'h' : 'm'}>{p.kind === 'ok' ? p.word : p.kind === 'hint' ? `${p.word[0]}${'_'.repeat(Math.max(1, p.word.length - 1))}` : '•'.repeat(Math.max(2, Math.min(8, p.word.length)))}</span>)}</div>)}
             </>
           )}
-          {isTr && qq.tip && <div className="ks-ttip">{KS_BRAIN}<span>{qq.tip}</span></div>}
+          {isTr && qq.tip && <div className="ks-ttip">{KS_BRAIN}<span><SayText text={qq.tip} /></span></div>}
         </>
       )
     }
@@ -3347,7 +3391,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
       : k === 'drill' ? <KidsDrill topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} />
       : k === 'translate' ? <KidsDrill key="translate" topic={topic} m={m} deps={deps} step={step} onBack={back} onDone={onDone} card="translate" />
       : <KidsShadowing topic={topic} m={m} step={step} onBack={back} onDone={onDone} />
-    return <HomeCtx.Provider value={goHome}>{screen}</HomeCtx.Provider>
+    return <HomeCtx.Provider value={goHome}><ExitCtx.Provider value={onExit}>{screen}</ExitCtx.Provider></HomeCtx.Provider>
   }
 
   const overlays = (
@@ -3369,7 +3413,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
       <>
         <UnitPage topic={topic} num={Math.max(1, openTopics.findIndex(t => t.id === topic.id) + 1)} inf={tInf} m={m} childName={childName}
           onStart={k => { life.poke(); open({ topic: topic.id, card: k, nest: false }) }}
-          onBack={back} />
+          onBack={back} onExit={onExit} />
         {overlays}
       </>
     )

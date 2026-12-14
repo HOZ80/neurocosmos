@@ -30,5 +30,5 @@ export const KIDS_MASCOT_SHEET_CSV_URL: string = 'https://docs.google.com/spread
 export const KIDS_GIFTS_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSqjbIPf0_33AXc_2qxpVVsL75IRGWAnLaAy6hNym7_GtQcVz4YIhcy6aUHYYw0soHRFDWvFqhULLPZ/pub?gid=1208504193&single=true&output=csv'
 // Sahne konuşma balonları (isteğe bağlı sekme: unite · cumle_no · metin · x · y · kuyruk · konusan).
 // Boşken Sahne balonsuz akar; bir ünitede balon istenmiyorsa o üniteye satır yazılmaz.
-export const KIDS_BALLOON_SHEET_CSV_URL: string = ''
+export const KIDS_BALLOON_SHEET_CSV_URL: string = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSqjbIPf0_33AXc_2qxpVVsL75IRGWAnLaAy6hNym7_GtQcVz4YIhcy6aUHYYw0soHRFDWvFqhULLPZ/pub?gid=809567964&single=true&output=csv'
 export const SCENE_CHARACTERS_SHEET_CSV_URL: string ='https://docs.google.com/spreadsheets/d/e/2PACX-1vRaUcai7WmP71DGXSTRXK95Tw1TLG0LlPvwM6Om7B5jq3wZPEdk3HimYd0hMTTgSw/pub?gid=943347820&single=true&output=csv'
