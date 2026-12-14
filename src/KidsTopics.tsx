@@ -2007,12 +2007,8 @@ const KS_CSS = `
 .ks-opts button.sel,.ks-big button.sel{border-color:#245e4a;background:#dcefd8;box-shadow:0 0 0 2px rgba(59,112,76,.13)}
 .ks-opts button.ok,.ks-big button.ok{border-color:#3f9a63;background:#e2f5e8;color:#1f6b42}
 .ks-opts button.no,.ks-big button.no{border-color:#f0a46c;background:#fff3e8;color:#9a4f1e;animation:ksshake .35s}
-.ks-opts button.miss{opacity:.55}
-.ks-opts button.pop{position:relative;animation:kspop .45s ease-out}
-.ks-opts button.pop::after{content:'✨';position:absolute;top:-14px;right:-8px;font-size:20px;opacity:0;animation:kssparkle .9s ease-out}
-@keyframes kspop{0%{transform:scale(1)}40%{transform:scale(1.08)}100%{transform:scale(1)}}
-@keyframes kssparkle{0%{opacity:0;transform:scale(.4)}30%{opacity:1;transform:scale(1.15)}100%{opacity:0;transform:translateY(-10px) scale(1)}}
-@media (prefers-reduced-motion: reduce){.ks-opts button.pop,.ks-opts button.pop::after{animation:none}}
+.ks-opts button.bad{border-color:#d9534f;background:#fdecea;color:#b3261e;animation:ksshake .35s}
+.ks-fb.bad{color:#c0392b}
 @keyframes ksshake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 .ks-hcard{margin-top:24px;padding:26px 24px;border-radius:24px;background:#eef6ea;border:2px solid #cfe3c7;text-align:center}
 .ks-hcard h2{margin:0;font:600 clamp(30px,3.4vw,42px)/1.1 'Fredoka',sans-serif;color:#245e4a}
@@ -2423,12 +2419,12 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
   const q = g.qs[qi]
   const last = gi >= slides.length - 1
   const go = (d: number) => { setGi(i => Math.max(0, Math.min(slides.length - 1, i + d))); setQi(0); setSel(''); setRes('') }
-  // Soru isteğe bağlı: dokununca sonuç hemen görünür; doğruda küçük parıltı + ses,
-  // yanlışta doğru seçenek vurgulanır (ceza yok). "İleri" hiçbir zaman kilitlenmez.
+  // Soru isteğe bağlı: dokununca sonuç hemen görünür; doğruda konfeti + ses,
+  // yanlışta seçilen kırmızı, doğru seçenek yeşil. "İleri" hiçbir zaman kilitlenmez.
   function pick(o: string) {
     if (!q || res) return
     setSel(o)
-    if (o === q.ans) { setRes('ok'); ksChime() } else setRes('no')
+    if (o === q.ans) { setRes('ok'); setBurst(Date.now()); ksChime() } else setRes('no')
   }
   let main: ReactNode
   if (g.kind === 'head') {
@@ -2477,7 +2473,7 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
             <p>{q.q.split('___').map((p, i, a) => <span key={i}>{p}{i < a.length - 1 && <b>{res ? q.ans : '___'}</b>}</span>)}</p>
             <div className="ks-opts">
               {ksShuffle(q.opts, gi * 7 + qi).map(o => (
-                <button type="button" key={o} className={res && o === q.ans ? 'ok' + (res === 'ok' ? ' pop' : '') : res === 'no' && o === sel ? 'miss' : ''}
+                <button type="button" key={o} className={res && o === q.ans ? 'ok' : res === 'no' && o === sel ? 'bad' : ''}
                   onClick={() => pick(o)}>{o}</button>
               ))}
             </div>
@@ -2489,7 +2485,7 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
       </>
     )
   }
-  const fb = res === 'ok' ? <span className="ks-fb ok">Harika! Doğru.</span> : res === 'no' ? <span className="ks-fb">Doğrusu bu.</span> : <span className="ks-fb" />
+  const fb = res === 'ok' ? <span className="ks-fb ok">Harika! Doğru.</span> : res === 'no' ? <span className="ks-fb bad">Neredeyse! Doğrusu yeşil olan.</span> : <span className="ks-fb" />
   let primary: ReactNode
   if (last) primary = <button type="button" className="ks-btn fin" onClick={() => { setBurst(Date.now()); onDone(); window.setTimeout(onBack, 900) }}>Bitti!</button>
   else primary = <button type="button" className="ks-btn" onClick={() => go(1)}>İleri ›</button>
@@ -2596,7 +2592,7 @@ function KidsSlides({ topic, m, step, onBack, onDone, balloons = [] }: KListenPr
         </div>
 
         {/* 1. izlemede hiç yazı yok; altyazı 2. izlemede çıkar */}
-        {sp.showText && sp.seg && <p className="ks-sub">{sp.seg.text}</p>}
+        {sp.showText && sp.seg && !items.some(b => b.sentence - 1 === sp.si) && <p className="ks-sub">{sp.seg.text}</p>}
 
         {done ? (
           <KsDone title="Hikâyeyi bitirdin!" lines={[]} onAgain={sp.replay} onBack={onBack} />
@@ -2962,6 +2958,8 @@ function KidsDictation({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m
 // 2 madde yazarak; başarınca 🏅 madalya; başaramazsa kayıp yok.
 type PItem = { t: 'choice'; c: KChoice } | { t: 'write'; q: KDrillItem }
 const firstAlt = (e: string) => e.split('//')[0].trim()
+// Doğru cevabın tam cümlesi: seçmeli soruda boşluk doldurulmuş hâli, yazmada ilk doğru biçim
+const doneSentence = (c: PItem) => c.t === 'choice' ? c.c.q.replace(/___/g, c.c.ans).trim() : firstAlt(c.q.expected)
 function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { topic: KidsTopic; m: Mascot; deps: KidsDeps; step: string; onBack: () => void; onDone: () => void; card?: 'drill' | 'translate' }) {
   const isTr = card === 'translate'
   const items: PItem[] = useMemo(() => (isTr
@@ -3029,6 +3027,8 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
         }
       })
     }
+    // Drill'de doğru yapı kurulunca cümle kendiliğinden okunur
+    if (good && !isTr) sayEn(doneSentence(cur))
     const medal = good && inChal && mode === 'write' && !it.revealed
     if (good && (!it.tried || medal)) setBurst(Date.now())
     setIt(p => ({ ...p, status: good ? 'ok' : 'wrong', tried: true, wrongFirst: p.wrongFirst || (!p.tried && !good), medal }))
@@ -3096,7 +3096,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
           {!isTr && (
             <div className="ks-qcard">
               <small>{qq.instruction.toLocaleUpperCase('tr')}</small>
-              {qq.model && <div className="ks-model">Örnek: <b>{deps.renderInline(qq.model)}</b></div>}
+              {qq.model && <div className="ks-model"><SayBtn text={ksPlain(qq.model)} /> Örnek: <b>{deps.renderInline(qq.model)}</b></div>}
               <div className="ks-cue"><SayText text={qq.cue} /></div>
             </div>
           )}
@@ -3138,9 +3138,9 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
     body = (
       <>
         {intro}{dots2}{work}
-        {ok && <div className="ks-box ok">{it.medal ? '🏅 Meydan okumayı başardın!' : `⭐ ${okText(it.wrongFirst)}`}</div>}
+        {ok && <div className="ks-box ok">{it.medal ? '🏅 Meydan okumayı başardın!' : `⭐ ${okText(it.wrongFirst)}`} <SayBtn text={doneSentence(cur)} /></div>}
         {wrong && <div className="ks-box no">Neredeyse! Bir daha dene.</div>}
-        {it.revealed && !ok && <div className="ks-box ans">Cevap: {ans} <span style={{ fontWeight: 700 }}>— şimdi sen {cur.t === 'choice' ? 'seç' : mode === 'blocks' ? 'kur' : 'yaz'}</span></div>}
+        {it.revealed && !ok && <div className="ks-box ans"><SayBtn text={doneSentence(cur)} /> Cevap: {ans} <span style={{ fontWeight: 700 }}>— şimdi sen {cur.t === 'choice' ? 'seç' : mode === 'blocks' ? 'kur' : 'yaz'}</span></div>}
       </>
     )
   }
