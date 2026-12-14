@@ -59,7 +59,7 @@ export interface KMascotRow { cocuk: string; sira: number; evre: string; hal: st
 // Hediyeler sayfası (Sheets "hediyeler"): sürpriz kutusundan çıkan eşyalar, ünite sırasıyla
 export interface KGiftRow { cocuk: string; sira: number; ad: string; en: string; gorsel: string }
 export interface KGrammarSlot { slot: number; label: string; blocks: { type: string; content: string }[] }
-export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean; tip?: string }   // tip: Çeviri'deki ipucu kutusu (Drill satırının target_structure'ı)   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
+export interface KDrillItem { topicId: string; topicLabel: string; instruction: string; model?: string; cue: string; expected: string; speech?: boolean; tip?: string; stage?: string }   // stage: Drill aşaması (dönüştürmede "Örnek:" yerine "Bu cümleyi değiştir:" – 14 Aralık)   // tip: Çeviri'deki ipucu kutusu (Drill satırının target_structure'ı)   // speech: Drill tablosundaki "konusma" sütununa göre mikrofon açık
 export interface KColor { main: string; dark: string; soft: string; line: string; ink: string; bg: string }
 
 export interface KidsTopic {
@@ -3096,7 +3096,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
           {!isTr && (
             <div className="ks-qcard">
               <small>{qq.instruction.toLocaleUpperCase('tr')}</small>
-              {qq.model && <div className="ks-model"><SayBtn text={ksPlain(qq.model)} /> Örnek: <b>{deps.renderInline(qq.model)}</b></div>}
+              {qq.model && <div className="ks-model"><SayBtn text={ksPlain(qq.model)} /> {qq.stage === 'transformation' ? 'Bu cümleyi değiştir:' : 'Örnek:'} <b>{deps.renderInline(qq.model)}</b></div>}
               <div className="ks-cue"><SayText text={qq.cue} /></div>
             </div>
           )}

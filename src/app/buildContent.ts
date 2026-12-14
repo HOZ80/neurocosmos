@@ -118,7 +118,8 @@ export function buildUnitsFromSheet(c: SiteContent, lv: Level, data: UnitsSheetD
 // Units tablosunda seviyesi "Çocuk" olan satırlar, "cocuk" sütununa göre o çocuğa
 // görünenler, tablodaki sırayla. İçerik A1/A2 ile aynı tablolardan: Grammar
 // tablosu (seviye Çocuk + ünite kimliği), Drill tablosu (ünite kimliği), Units'teki
-// ses/altyazı/video sütunları ve *_locked kart kilitleri.
+// ses/altyazı/video sütunları ve *_locked kart kilitleri. Çocuk Sahne kartının
+// kilidi scene_locked (14 Aralık; audio_locked yalnız yetişkinin ses/video kartı).
 export function buildKidsTopics(c: SiteContent, area: 'child_omur' | 'child_oztug'): KidsTopic[] {
   const { unitsSheetData, grammarSheetData, dictationSrtByUnit, shadowingSrtByUnit, mediaSrtByUnit, mediaTrSrtByUnit, drillSheetData } = c
   if (!unitsSheetData) return []
@@ -152,7 +153,7 @@ export function buildKidsTopics(c: SiteContent, area: 'child_omur' | 'child_oztu
           if (it.isMarker) { model = it.modelOverride; continue }
           if (!it.expected) continue
           const into = stage === 'cue_response' ? translateItems : drillItems
-          into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected, speech: !!t.speech?.includes(stage), tip: stage === 'cue_response' ? t.target || undefined : undefined })
+          into.push({ topicId: t.id, topicLabel: t.label, instruction: t.hints?.[stage] || STAGE_TEXT[stage], model, cue: it.cue, expected: it.expected, speech: !!t.speech?.includes(stage), tip: stage === 'cue_response' ? t.target || undefined : undefined, stage })
         }
       }
     }
@@ -176,7 +177,7 @@ export function buildKidsTopics(c: SiteContent, area: 'child_omur' | 'child_oztu
       bookCode: r.kitap_kodu.toUpperCase(),
       approval: cellWordIs(r.onay, YES_WORDS) || normTr(r.onay) === 'tamam' ? 'tamam' : '',
       grammar: { state: state(r.grammar_locked, slots.length > 0), slots },
-      listen: { state: state(r.audio_locked, !!r.audio_video_url), url: r.audio_video_url, segments: kidsSceneSegs(clean(mediaSrtByUnit[id]), clean(mediaTrSrtByUnit[id]), r.sahne_kelimeler, r.sahne_gorseller) },
+      listen: { state: state(r.scene_locked, !!r.audio_video_url), url: r.audio_video_url, segments: kidsSceneSegs(clean(mediaSrtByUnit[id]), clean(mediaTrSrtByUnit[id]), r.sahne_kelimeler, r.sahne_gorseller) },
       dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor), gaps: r.dictation_bosluk.split(/[,;]+/).map(x => x.trim()).filter(Boolean), fullN: Number.isFinite(fullN) && fullN >= 0 ? fullN : undefined },
       shadowing: clips.length > 0
         ? { state: state(r.shadowing_locked, true), url: '', segments: clips.map((_, k) => ({ start: 0, end: 0, text: clipTexts[k] ?? '' })), clips, speech: r.shadowing_speech }
