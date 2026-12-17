@@ -419,7 +419,7 @@ export function parseKidsMascotRows(rows: Record<string, string>[]): KMascotRow[
   return rows.filter(r => (r.cocuk ?? '').trim()).map((r, i) => ({
     cocuk: r.cocuk.trim(), sira: num(r.sira, i + 1), evre: (r.evre ?? '').trim(), hal: (r.hal ?? '').trim(), kiyafet: (r.kiyafet ?? '').trim(),
     kupa: num(r.kupa_esigi, 0), boyut: num(r.boyut, 100), gorsel: (r.gorsel ?? '').trim(), ad: (r.ad ?? '').trim(),
-    hava: (r.hava ?? '').trim(), mevsim: (r.mevsim ?? '').trim(),   // P47: boş / yağmur / kar · boş = tarihe göre
+    hava: (r.hava ?? '').trim(),   // P47: boş / yağmur / kar (mevsim tarihe göre, sütunu yok)
   }))
 }
 export function parseKidsGiftRows(rows: Record<string, string>[]): KGiftRow[] {

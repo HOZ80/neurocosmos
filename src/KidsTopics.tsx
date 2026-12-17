@@ -37,7 +37,10 @@ import type { UnutState } from './UnutmamaView'
 import type { MemoryItem } from './memoryShared'
 import InstallButton from './InstallButton'
 import { createContext, useContext, Fragment } from 'react'
-import { SceneProvider, SceneBg, SceneTile, useScene, ForestLife, OceanRain, MoonCorner, WeatherLayer, FOREST_W, FOREST_H, OCEAN_W, OCEAN_H } from './KidsSky'
+import { SceneProvider, SceneBg, SceneTile, useScene, OceanRain, MoonCorner, WeatherLayer, FOREST_W, FOREST_H, OCEAN_W, OCEAN_H } from './KidsSky'
+import { UnitScene } from './UnitScene'
+import { OceanScene } from './OceanScene'
+import { ForestMap, forestLayout } from './ForestMap'
 import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } from './activityStore'
 import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
 import { checkDictation, buildNameSet, namesInSentence, dictNoteText } from './dictationCheck'
@@ -55,7 +58,7 @@ import type { OrkaPose } from './Orka'
 export type KState = 'ok' | 'locked' | 'empty' | 'loading'
 export interface KSeg { start: number; end: number; text: string; tr?: string; kw?: string; pic?: string }   // tr: Sahne'de Türkçesi (Units: audio_video_srt_tr_url) · kw: anahtar kelime (sahne_kelimeler) · pic: cümlenin resmi (sahne_gorseller) – isteğe bağlı
 // Maskot sayfası (Sheets "maskot"): kupa eşiğine göre maskotun hâli – 3A, 1 Aralık
-export interface KMascotRow { cocuk: string; sira: number; evre: string; hal: string; kiyafet: string; kupa: number; boyut: number; gorsel: string; ad: string; hava?: string; mevsim?: string }   // hava / mevsim: çocuğun satırlarından ilk dolu olan geçerli (P47)
+export interface KMascotRow { cocuk: string; sira: number; evre: string; hal: string; kiyafet: string; kupa: number; boyut: number; gorsel: string; ad: string; hava?: string }   // hava: çocuğun satırlarından ilk dolu olan geçerli (P47); mevsim tarihe göre
 // Hediyeler sayfası (Sheets "hediyeler"): sürpriz kutusundan çıkan eşyalar, ünite sırasıyla
 export interface KGiftRow { cocuk: string; sira: number; ad: string; en: string; gorsel: string }
 export interface KGrammarSlot { slot: number; label: string; blocks: { type: string; content: string }[] }
@@ -1179,6 +1182,7 @@ const GROW = [1, 1.12, 1.25]   // maskot kupa kazandıkça büyür (yer tutucu b
 const FOREST_CSS = `
 .kf{font-family:'Nunito',system-ui,sans-serif;color:#183a3a}
 .kf-map{position:relative;overflow:hidden;background:#2b5438}
+.kf-credit{position:absolute;right:10px;bottom:6px;z-index:3;font:600 10px/1.2 'Nunito',system-ui,sans-serif;color:rgba(255,255,255,.55);text-decoration:none}
 .kf-tile{position:absolute;background:0 0/100% 100% no-repeat}
 .kf-tile.flip{transform:scaleX(-1)}
 .kf-node{position:absolute;z-index:4;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;pointer-events:none}
@@ -1258,8 +1262,9 @@ const FOREST_CSS = `
 .kf-uprog{min-width:190px;padding:15px 17px;border:1px solid rgba(255,255,255,.78);border-radius:20px;color:#1d4b3b;background:rgba(255,253,244,.95);box-shadow:0 10px 25px rgba(10,35,22,.3)}
 .kf-uprog>span{display:flex;align-items:baseline;justify-content:space-between}
 .kf-uprog strong{font-size:14px}.kf-uprog b{font:600 25px 'Fredoka',sans-serif}
-.kf-ubar{height:8px;margin-top:7px;overflow:hidden;border-radius:99px;background:#dce7d8}
-.kf-ubar i{display:block;height:100%;border-radius:inherit;background:#edb84a;transition:width .5s}
+.kf-useg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:5px;margin-top:9px}
+.kf-useg i{height:9px;border-radius:99px;background:#dce7d8;transition:background .4s}
+.kf-useg i.on{background:linear-gradient(90deg,#edb84a,#3f9a63);box-shadow:0 2px 7px rgba(63,154,99,.35)}
 .kf-ubody{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:36px;width:min(100% - 48px,1280px);margin:0 auto;padding:30px 0 54px}
 .kf-trail{position:relative}
 .kf-trail::before{content:"";position:absolute;top:35px;bottom:35px;left:25px;width:4px;border-radius:9px;background:#c7dcc8}
@@ -1281,11 +1286,8 @@ const FOREST_CSS = `
 .kf-stop.done .kf-ltag{border-color:#9fd3b0;color:#23784a;background:#e6f6ec}
 .kf-uside{display:flex;flex-direction:column;gap:17px}
 .kf-scene{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:355px;overflow:hidden;border:1px solid rgba(78,112,83,.18);border-radius:32px;background:radial-gradient(circle at 50% 50%,rgba(255,244,186,.9),transparent 32%),linear-gradient(160deg,#d9edce,#b8d7ad);box-shadow:0 12px 30px rgba(20,50,30,.2)}
-.kf-scene::before,.kf-scene::after{content:"";position:absolute;bottom:-30px;width:220px;height:130px;border-radius:50%;background:#6f9c57}
-.kf-scene::before{left:-50px;transform:rotate(18deg)}.kf-scene::after{right:-50px;transform:rotate(-18deg)}
 .kf-scene .big{position:relative;z-index:2;width:190px;height:190px;display:grid;place-items:center;font-size:120px;line-height:1;filter:drop-shadow(0 14px 10px rgba(48,82,51,.2))}
 .kf-scene .big img{width:100%;height:100%}
-.kf-scene p{position:relative;z-index:3;margin:0;padding:8px 16px 6px;border-radius:99px;color:#1d4b3b;background:rgba(255,253,244,.9);font-size:13px;font-weight:800}
 .kf-ucard{padding:20px 22px;border:1px solid rgba(78,112,83,.18);border-radius:22px;background:rgba(255,255,251,.95);box-shadow:0 9px 23px rgba(20,50,30,.16)}
 .kf-ucard small{color:#b17829;font-size:11px;font-weight:800;letter-spacing:.1em}
 .kf-ucard h2{margin:2px 0 0;font:600 23px 'Fredoka',sans-serif}
@@ -1323,6 +1325,34 @@ const FOREST_CSS = `
  .kf-hb{width:40px;height:40px}
 }
 @media (prefers-reduced-motion: reduce){.kf-ring.cur,.kf-spot.cur,.kf-status.wait,.kf-gift.closed .kf-gico svg{animation:none}}
+/* Ünite sayfası yeni görünüm (16 Aralık, Gemini denemesinden 7 arayüz öğesi): buzlu cam kartlar, sıradaki durak
+   (nabız halkası, büyük kart), biten durak yeşil + "Tamamlandı", dolan yol çizgisi, parçalı çubuk, maskot balonu, düğmeler */
+.kf-unit .kf-uback,.kf-unit .kf-uprog,.kf-unit .kf-lcard,.kf-unit .kf-ucard,.kf-unit .kf-scene{background:rgba(255,253,244,.7);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(15,48,35,.16),inset 0 1px 0 rgba(255,255,255,.95)}
+.kf-unit .kf-uback{transition:transform .2s}
+@media (hover:hover){.kf-unit .kf-uback:hover{transform:scale(1.07)}}
+.kf-unit .kf-uback:active{transform:scale(.94)}
+.kf-unit .kf-trail::before{background:rgba(255,255,255,.78)}
+.kf-unit .kf-trail::after{content:"";position:absolute;top:35px;left:25px;width:4px;height:calc((100% - 70px) * var(--fill,0));border-radius:9px;background:linear-gradient(180deg,#3f9a63,#edb84a);box-shadow:0 0 10px rgba(237,184,74,.65);transition:height .6s ease}
+.kf-unit .kf-tdot{position:relative;border-color:rgba(255,255,255,.92);background:rgba(255,253,244,.88);box-shadow:0 4px 10px rgba(15,48,35,.12)}
+.kf-unit .kf-stop.focus .kf-tdot{border:3px solid #fff;background:linear-gradient(135deg,#f6c95a,#e9964a);box-shadow:0 6px 18px rgba(233,150,74,.5)}
+.kf-unit .kf-stop.focus .kf-tdot i{background:#fff}
+.kf-unit .kf-stop.focus .kf-tdot::before{content:"";position:absolute;inset:-7px;border:2px solid #edb84a;border-radius:50%;animation:kfpulse 2.2s cubic-bezier(.215,.61,.355,1) infinite;pointer-events:none}
+@keyframes kfpulse{0%{transform:scale(1);opacity:.8}70%,100%{transform:scale(1.45);opacity:0}}
+.kf-unit .kf-stop.done .kf-tdot{border-color:#3f9a63;background:#3f9a63;box-shadow:0 4px 12px rgba(63,154,99,.35)}
+.kf-unit .kf-lcard{transition:transform .22s cubic-bezier(.22,1,.36,1),background .22s}
+@media (hover:hover){.kf-unit .kf-lcard:hover{transform:translateX(4px);background:rgba(255,255,250,.88)}}
+.kf-unit .kf-lcard:active{transform:scale(.985)}
+.kf-unit .kf-stop.focus .kf-lcard{min-height:106px;padding:16px 18px;border:2px solid #edb84a;background:linear-gradient(135deg,rgba(255,255,255,.94),rgba(255,247,222,.9));box-shadow:0 16px 34px -6px rgba(176,120,30,.32),0 0 0 4px rgba(237,184,74,.2),inset 0 1px 0 #fff}
+.kf-unit .kf-stop.done .kf-lcard{background:rgba(236,248,240,.78);border-color:rgba(63,154,99,.42)}
+.kf-unit .kf-ltag{background:rgba(255,255,255,.82)}
+.kf-unit .kf-stop.focus .kf-ltag{border:0;padding:11px 20px 9px;color:#fff;background:linear-gradient(135deg,#3f9a63,#245e4a);box-shadow:0 8px 18px -4px rgba(36,94,74,.55),inset 0 1px 0 rgba(255,255,255,.35);font-size:15px}
+.kf-unit .kf-stop.done .kf-ltag{border-color:#9fd3b0;color:#23784a;background:#e6f6ec}
+.kf-unit .kf-scene{justify-content:space-between;padding:22px 20px 30px;background:radial-gradient(circle at 50% 64%,rgba(255,246,205,.95) 0%,rgba(255,232,160,.38) 42%,transparent 72%),rgba(255,253,244,.6)}
+.kf-unit .kf-scene::before{content:"";position:absolute;z-index:1;left:50%;bottom:30px;width:150px;height:22px;border-radius:50%;background:rgba(255,255,255,.92);filter:blur(3px);transform:translateX(-50%);box-shadow:0 6px 18px rgba(237,184,74,.4)}
+.kf-unit .kf-scene p.kf-bub{position:relative;z-index:3;max-width:300px;margin:0 0 6px;padding:10px 18px;border:1px solid rgba(237,184,74,.5);border-radius:18px;background:rgba(255,255,255,.97);color:#183a3a;font-size:15px;font-weight:800;text-align:center;box-shadow:0 8px 20px rgba(120,80,20,.14)}
+.kf-unit .kf-scene p.kf-bub::after{content:"";position:absolute;left:50%;bottom:-7px;width:13px;height:13px;background:#fff;border-right:1px solid rgba(237,184,74,.5);border-bottom:1px solid rgba(237,184,74,.5);transform:translateX(-50%) rotate(45deg)}
+@media (max-width:520px){.kf-unit .kf-trail::after{left:18px}.kf-unit .kf-stop.focus .kf-lcard{min-height:92px;padding:12px}.kf-unit .kf-stop.focus .kf-ltag{padding:8px 13px 6px;font-size:13px}}
+@media (prefers-reduced-motion: reduce){.kf-unit .kf-stop.focus .kf-tdot::before{animation:none}}
 `
 function ForestStyle() { const ocean = useOcean(); return <style>{themedCss(FOREST_CSS, ocean)}</style> }
 
@@ -1351,8 +1381,12 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   const imgW = W >= vp.h ? W : Math.max(W, 1000)
   const off = (W - imgW) / 2
   const sc = imgW / IW
-  const tileH = IH * sc
+  // Ömür: kodla çizilmiş orman haritası (16 Aralık) – yerleşim hesapla, ekran genişliğine uyar.
+  // Öztuğ: okyanus haritası şimdilik resim (sırada).
+  const fm = useMemo(() => (ocean ? null : forestLayout(W, nodes.length)), [ocean, W, nodes.length])
+  const tileH = fm ? fm.secH : IH * sc
   const slot = (i: number) => {
+    if (fm) return fm.slot(i)
     const sec = Math.floor(i / PER_SECTION)
     const [ox, oy, ow, oh] = ovals[i % PER_SECTION]
     const x = sec % 2 ? IW - ox : ox
@@ -1360,7 +1394,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   }
   // Etiket ovalin ekranda geniş kalan tarafında; maskot öbür tarafta
   const labelRight = (p: { x: number }) => p.x <= W / 2
-  const tiles = Math.max(1, Math.ceil(nodes.length / PER_SECTION))
+  const tiles = fm ? fm.sections : Math.max(1, Math.ceil(nodes.length / PER_SECTION))
   const total = MAP_TOP + tiles * tileH
   const curIdx = current ? nodes.findIndex(n => n.t.id === current.t.id) : -1
   let lastOpen = -1
@@ -1508,11 +1542,10 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
       <KidsStyle />
       <ForestStyle />
       <div className="kf-map" style={{ height: mapH }}>
-        {Array.from({ length: tiles }, (_, s) => (
-          <SceneTile key={s} className={'kf-tile' + (s % 2 ? ' flip' : '')} style={{ left: off, top: MAP_TOP + s * tileH, width: imgW, height: tileH, ...edge }} />
-        ))}
-        {/* Haritadaki canlılık (yalnızca ilk bölümün resminde) */}
-        {!ocean && <ForestLife scale={sc} left={off} />}
+        {fm ? <ForestMap L={fm} name={k => sectionName(k, area)} />
+          : Array.from({ length: tiles }, (_, s) => (
+            <SceneTile key={s} className={'kf-tile' + (s % 2 ? ' flip' : '')} style={{ left: off, top: MAP_TOP + s * tileH, width: imgW, height: tileH, ...edge }} />
+          ))}
         {/* Ünite işareti = resimdeki oval (P47): ovali saran ışık + ortada simge + yanda etiket */}
         {nodes.map((n, i) => {
           const p = slot(i)
@@ -1540,6 +1573,9 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
           )
         })}
         {mascot}
+        {/* Freepik ücretsiz lisansı atıf istiyor (mantarlı orman serisi: harita ve ünite sayfası).
+            Premium lisansa geçilince bu satır silinir. */}
+        {!ocean && <a className="kf-credit" href="https://www.freepik.com" target="_blank" rel="noopener noreferrer">Designed by Freepik</a>}
       </div>
 
       {/* Gece sağ üstte ay (dokununca kart) ve tablodan açılan yağmur/kar */}
@@ -1625,13 +1661,24 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
 }) {
   const total = inf.stops.length
   const doneN = inf.done.length
-  const pct = total ? Math.round((doneN / total) * 100) : 0
+  // Yol çizgisinin dolacağı yer = sıradaki durak (hepsi bittiyse son durak)
+  const fi = inf.focus ? inf.stops.indexOf(inf.focus) : total - 1
+  const fill = total > 1 ? Math.max(0, fi) / (total - 1) : 0
+  const scene = useScene()
   const section = sectionName(Math.floor((num - 1) / PER_SECTION), useContext(AreaCtx))
   return (
     <div className="kd kf kf-unit">
       <KidsStyle />
       <ForestStyle />
-      <SceneBg cls="kf-bg" />
+      {/* Arka plan: Ömür'e mantarlı serinin fenerli orman sahnesi (haritayla aynı tema),
+          Öztuğ'a okyanus (mevsim tarihe göre, gece/gündüz haritayla aynı). Sahne bilgisi yoksa eski resim. */}
+      {!scene ? <SceneBg cls="kf-bg" />
+        : scene.ocean ? <OceanScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} />
+        : <UnitScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} weather={scene.weather} />}
+      {/* Haritadaki gibi: gece gerçek evreli ay (dokununca kart), tablodan yağmur/kar */}
+      <MoonCorner say={t => sayEn(t, 0.9)} back />
+      <WeatherLayer />
+      <OceanRain />
       <header className="kf-uhead">
         <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -1648,19 +1695,19 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
         </div>
         <div className="kf-uprog" aria-label={`İlerleme ${doneN} / ${total}`}>
           <span><strong>İlerleme</strong><b>{doneN} / {total}</b></span>
-          <div className="kf-ubar"><i style={{ width: `${Math.max(6, pct)}%` }} /></div>
+          <div className="kf-useg" aria-hidden="true">{inf.stops.map((k, i) => <i key={k} className={i < doneN ? 'on' : ''} />)}</div>
         </div>
         {onExit && <button type="button" className="kf-hb kf-uexit" onClick={onExit} aria-label="Çıkış" title="Çıkış">{EXIT_ICON}</button>}
       </header>
 
       <div className="kf-ubody">
-        <section className="kf-trail" aria-label="Duraklar">
+        <section className="kf-trail" aria-label="Duraklar" style={{ '--fill': fill } as CSSProperties}>
           {inf.stops.map((k, i) => {
             const s = STOP[k]
             const done = inf.done.includes(k)
             const focus = k === inf.focus && inf.status === 'progress'
             const loading = topic[k].state !== 'ok'
-            const tag = loading ? 'Hazırlanıyor' : done ? 'Bitti ✓' : focus ? 'Başla' : 'Aç'
+            const tag = loading ? 'Hazırlanıyor' : done ? 'Tamamlandı' : focus ? 'Başla' : 'Aç'
             return (
               <div key={k} className={'kf-stop' + (done ? ' done' : focus ? ' focus' : '')}>
                 <span className="kf-tdot" aria-hidden="true">{done ? '✓' : focus ? <i /> : null}</span>
@@ -1683,8 +1730,8 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
             <div className="kf-status ok"><b>🏆</b><span><strong>Öğretmenin onayladı!</strong><span>Yeni bir ünite açıldı.</span></span></div>
           )}
           <section className="kf-scene">
+            <p className="kf-bub">{m.my} seninle öğrenmeye hazır!</p>
             <div className="big"><PetFigure m={m} /></div>
-            <p>{m.my} seninle öğrenmeye hazır!</p>
           </section>
           {topic.subtitle && (
             <section className="kf-ucard"><small>BU ÜNİTEDE</small><h2>{topic.subtitle}</h2></section>
@@ -3208,9 +3255,9 @@ function RotateHint({ area }: { area: ChildArea }) {
 }
 
 export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
-  // Hava ve mevsim: maskot sayfasında çocuğun satırlarından ilk dolu olan (P47)
+  // Hava: maskot sayfasında çocuğun satırlarından ilk dolu olan (P47). Mevsim tarihe göre (KidsSky).
   const rows = useMemo(() => rowsFor(props.mascotRows, DEFAULT_MASCOT_ROWS, props.childArea), [props.mascotRows, props.childArea])
-  const cell = (k: 'hava' | 'mevsim') => rows.find(r => (r[k] ?? '').trim())?.[k]
+  const cell = (k: 'hava') => rows.find(r => (r[k] ?? '').trim())?.[k]
   // Yatay kilit: yalnızca yüklü uygulamada / tam ekranda işler; tarayıcıda dik
   // tutulan tablette "Tableti yan çevir" ekranı çıkar (RotateHint)
   useEffect(() => {
@@ -3220,7 +3267,7 @@ export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
   }, [])
   return (
     <AreaCtx.Provider value={props.childArea}>
-      <SceneProvider ocean={props.childArea === 'child_oztug'} seasonCell={cell('mevsim')} weatherCell={cell('hava')}>
+      <SceneProvider ocean={props.childArea === 'child_oztug'} weatherCell={cell('hava')}>
         <KidsAreaInner {...props} />
         <RotateHint area={props.childArea} />
       </SceneProvider>

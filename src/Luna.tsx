@@ -65,8 +65,10 @@ const LUNA_CSS = `
 @keyframes lrhead{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-4px) rotate(-2deg)}50%{transform:translateY(-6px) rotate(0)}75%{transform:translateY(-4px) rotate(2deg)}}
 .lr-act.twL .sit_kulak_sol{animation:lrtwL .45s ease-in-out}
 .lr-act.twR .sit_kulak_sag{animation:lrtwR .45s ease-in-out}
-@keyframes lrtwL{40%{transform:rotate(-10deg)}}
-@keyframes lrtwR{40%{transform:rotate(10deg)}}
+/* Kulaklar İÇE doğru oynar (16 Aralık): dışa dönünce kulak parçasının iç kenarındaki
+   kesik başın üstünde çizgi gibi görünüyordu; içe dönünce o kenar başın arkasında kalır. */
+@keyframes lrtwL{40%{transform:rotate(10deg)}}
+@keyframes lrtwR{40%{transform:rotate(-10deg)}}
 .lr-pose.hop .lr-bob{animation:lrhop .6s ease-out}
 @keyframes lrhop{0%{transform:none}25%{transform:scaleY(.93)}55%{transform:translateY(-70px) scaleY(1.04)}85%{transform:translateY(0) scaleY(.95)}100%{transform:none}}
 .lr-pose.crouch .lr-bob{transform:scaleY(.9) scaleX(1.03);transition:transform .14s}
