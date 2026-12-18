@@ -40,7 +40,8 @@ import { createContext, useContext, Fragment } from 'react'
 import { SceneProvider, SceneBg, SceneTile, useScene, OceanRain, MoonCorner, WeatherLayer, FOREST_W, FOREST_H, OCEAN_W, OCEAN_H } from './KidsSky'
 import { UnitScene } from './UnitScene'
 import { CardScene, LunaLog, useCardView } from './CardScene'
-import { NestRoom, NEST_ROOM_SLOTS, NEST_ROOM_SEAT, useRoomView, roomX, roomW } from './NestRoom'
+import { NestRoom, NEST_ROOM_SLOTS, NEST_ROOM_SEAT, ROOM_VIEW, roomX, roomW, roomY } from './NestRoom'
+import { TreeHouseOutside } from './TreeHouseOutside'
 import { OceanScene } from './OceanScene'
 import { ForestMap, forestLayout } from './ForestMap'
 import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } from './activityStore'
@@ -1806,27 +1807,76 @@ const NEST_CSS = `
 .kn-guest img{width:100%}
 /* vektör oda: çerçeve yok, gövde sahnenin üstünde ekranın altına oturur; tacı yukarı taşar */
 .kn.orman{display:flex;flex-direction:column}
-.kn.orman .kn-stage{flex:1;justify-content:flex-end;padding:24px 0 0}
 .kn-room.orman{border:0;border-radius:0;background:none;box-shadow:none;overflow:visible}
 .kn-room .nr{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
-/* vektör odada yönlendirme yazısı odanın içinde değil, tacın üstünde (rafları kapatmasın) */
+/* vektör odada yönlendirme yazısı odanın içinde değil, kısa bildirim olarak (.kn-tip) */
 .kn.orman .kn-room .kn-hint{display:none}
-.kn.orman .kn-hint.out{display:block;position:relative;left:auto;top:auto;z-index:4;max-width:min(560px,92%);margin:0 auto -34px;transform:rotate(-1deg)}
 .kn-room.orman .kn-guest{left:27%;bottom:27%;width:6.5%;z-index:2}
 /* vektör odada kedinin kutusu ayak çizgisinde biter (kilimin ortası); ad etiketi altına taşar */
 .kn-room.orman .kn-cat .kn-cname{position:absolute;top:100%;left:50%;margin-top:-4px;transform:translateX(-50%)}
 .kn-item.front{z-index:5}
+
+/* dış görünüş (18 Ara gece): sahne ve ağaç ev birlikte bir "kamera" katmanında; kapıya dokununca
+   kamera odanın ortasına yaklaşır (konum ve ölçek NestPage'de, useNestCam). Oda kameranın dışında,
+   ekranın üstünde, yaklaşma bitince belirir. */
+.kn-cam{position:fixed;inset:0;z-index:0;overflow:hidden;transition:transform .9s cubic-bezier(.45,0,.2,1)}
+.kn-out{position:absolute;z-index:3;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.kn-out>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.kn-out.ic{cursor:default}
+.kn-out .kn-cat-dis{z-index:4}
+.kn-room.orman.kn-in{position:fixed;z-index:2;animation:knIn .45s .8s both}
+@keyframes knIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+/* yönlendirme yazısı: kısa bildirim, birkaç saniye görünür ve kaybolur; dokununca da kapanır */
+.kn-tip{position:fixed;z-index:8;top:84px;left:50%;width:max-content;max-width:min(92vw,460px);margin:0;padding:10px 18px 8px;border:2px solid rgba(100,64,37,.14);border-radius:18px;background:#fff8e5;color:#5f4939;box-shadow:0 8px 18px rgba(70,39,20,.18);font-size:15px;font-weight:700;text-align:center;cursor:pointer;transform:translateX(-50%) rotate(-1deg);animation:knTip 4s both}
+.kn-tip b{display:block}
+.kn-tip.ic{animation-delay:.9s}
+@keyframes knTip{0%{opacity:0;margin-top:-8px}8%,85%{opacity:1;margin-top:0}100%{opacity:0}}
+.kn-exit{position:fixed;z-index:20;left:14px;bottom:14px;display:flex;align-items:center;gap:8px;padding:6px 16px 6px 8px;border:2px solid rgba(255,255,255,.9);border-radius:20px;background:rgba(255,253,244,.95);color:#2f3b5c;box-shadow:0 10px 24px rgba(20,57,40,.25);font:600 17px/1 'Fredoka',sans-serif;cursor:pointer;animation:knIn .3s .8s both}
+@media (max-width:640px){.kn-tip{top:70px;font-size:14px}.kn-exit{font-size:15px;padding:4px 12px 4px 6px}}
+@media (prefers-reduced-motion:reduce){.kn-cam{transition:none}.kn-room.orman.kn-in,.kn-tip,.kn-exit{animation:none}}
 .kn-title small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:640px){.kn-head{gap:8px;width:calc(100% - 20px)}.kn-title h1{font-size:28px}.kn-count{padding:6px 9px 5px;gap:4px}.kn-count strong{font-size:18px}.kn-count span{display:none}.kn-count img{width:18px;height:18px}.kn-ticon{width:46px;height:46px}.kn-ticon svg{width:34px;height:34px}.kn-stage{padding:10px 10px 16px}.kn-room{border-width:5px;border-radius:24px}.kn-room .kn-hint{display:none}.kn-hint.out{display:block;position:static;max-width:none;margin:0 auto 10px;transform:none}.kn-cname{font-size:13px}}
 `
+// Yuva simgesi (haritadaki "Yuvam" düğmesi ve yuva sayfasının başlığı): Luna'nın ağaç evinin dış
+// çizimi (agac-ev-dis.svg, çizim sohbeti), küçük resim olarak (18 Ara gece).
 export function TreeHouseIcon({ size = 43 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <path d="M12 57h40M22 57V35h21v22M17 35l15-14 16 14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.5" />
-      <path d="M29 57V44h8v13M12 22c-5-9 9-16 15-8 4-10 20-8 20 3 10-1 11 13 2 15H15c-8 0-10-9-3-10Z" fill="#78a863" stroke="currentColor" strokeLinejoin="round" strokeWidth="2.5" />
-      <path d="M25 35h15" stroke="#fff7d6" strokeLinecap="round" strokeWidth="3" />
-    </svg>
-  )
+  return <img src="/kids/agac-ev-ikon.webp" width={size} height={size} alt="" aria-hidden="true" draggable={false} style={{ display: 'block', objectFit: 'contain' }} />
+}
+// Yuvanın yerleşimi (18 Ara gece, Hatice'nin iki örnek görselinden ölçüldü):
+// - Yatay ekranda sahnenin tamamı yükseklikçe görünür (UnitScene wide), ağaç ev sahneye göre
+//   konur: sahne yüksekliğinin %77'si boyunda (yandaki ağaçlar kadar), kökleri %85,4'te zemine
+//   basar, kapısı sahnenin x 251'inde. Ağaç ev: dış çizim, viewBox −40 −20 696 923, zemin y 903.
+// - Dik telefonda sahne kırpılır; ağaç evin boyunu ekranın eni belirler, ortada durur.
+// - Oda dış çizimin üstünde: eni 321 birim, ortası x 306, alt kenarı balkonun üstü (y 670).
+// - Kapıya dokununca kamera yaklaşır (telefonda 2,1 kat; yatay ekranda oda ekran yüksekliğinin
+//   ~%64'ü olacak kadar, en az 2,1); odanın ortası ekranın ortasına (başlığın altına) gelir.
+const TH_VB = { x: -40, y: -20, w: 696, h: 923, ground: 903 }
+const NEST_ROOM_ON_TREE = { cx: 306, bottom: 670, w: 321 }
+const NEST_ZOOM = 2.1
+function nestCam() {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  const H = Math.min(vh * 0.77, vw * TH_VB.h / TH_VB.w, 1500)
+  const sc = H / TH_VB.h, ground = vh * 0.854
+  // yatay: kapı sahnenin x 251'ine (sahne ortada, kenarı (vw − vh) / 2); dik: ortada
+  const left = vw >= vh ? (vw - vh) / 2 + vh * 251 / 500 - (314.6 - TH_VB.x) * sc : (vw - TH_VB.w * sc) / 2
+  const rw = NEST_ROOM_ON_TREE.w * sc, rh = rw * ROOM_VIEW.h / ROOM_VIEW.w
+  const fx = left + (NEST_ROOM_ON_TREE.cx - TH_VB.x) * sc
+  const fy = ground - (TH_VB.ground - NEST_ROOM_ON_TREE.bottom) * sc - rh / 2
+  // yatay ekranda oda büyük açılır (ekran yüksekliğinin ~%64'ü), en az 2,1 kat; ekrana sığar
+  const z = Math.min(vw >= vh ? Math.max(NEST_ZOOM, vh * 0.64 / rh) : NEST_ZOOM, vw * 0.96 / rw)
+  const zw = rw * z, zh = rh * z
+  const cy = Math.max(vh / 2 + 10, (vw <= 640 ? 66 : 80) + zh / 2 + 12)
+  return {
+    tree: { left, top: ground - H, width: TH_VB.w * sc, height: H },
+    fx, fy, z, tx: vw / 2 - fx, ty: cy - fy,
+    room: { left: vw / 2 - zw / 2, top: cy - zh / 2, width: zw },
+  }
+}
+function useNestCam() {
+  const [c, setC] = useState(nestCam)
+  useEffect(() => { const on = () => setC(nestCam()); addEventListener('resize', on); return () => removeEventListener('resize', on) }, [])
+  return c
 }
 function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; life: Life; counts: Counts; preview?: boolean; onBack: () => void }) {
   const rig = m.rig
@@ -1845,12 +1895,37 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
   const scene = useScene()
   const view = useCardView()
   const room = !ocean && !!scene                                  // vektör oda (Ömür)
-  const rv = useRoomView()
+  const rv = ROOM_VIEW
   const slots: [number, number, number, number?][] = room ? NEST_ROOM_SLOTS : NEST_SLOTS
   const stage = stageOf(counts.trophies)
   const [guest] = useState(() => (Math.random() < 0.3 ? m.guests[Math.floor(Math.random() * m.guests.length)] : null))
   const [sel, setSel] = useState<number | null>(null)
   const timer = useRef(0)
+  // 18 Ara gece (Hatice): yuva ağaç evin DIŞIYLA açılır (çizim sohbetinin dış çizimi, oranları
+  // aynen, ünite sayfasının yollu fenerli sahnesinde, yandaki ağaçlar kadar uzun). Kapıya / eve
+  // dokununca kapı açılır, kamera 2,1 kat yaklaşır (kapı arkadan kapanır) ve oda dış çizimin
+  // ÜSTÜNDE belirir.
+  // "Dışarı çık" kamerayı geri çeker.
+  const [inside, setInside] = useState(!room)
+  const [opening, setOpening] = useState(false)
+  const cam = useNestCam()
+  const enterTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(enterTimer.current), [])
+  const enter = () => {
+    if (opening) return
+    life.tap()
+    setOpening(true)
+    const still = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    enterTimer.current = window.setTimeout(() => setInside(true), still ? 0 : 380)
+  }
+  const exit = () => { window.clearTimeout(enterTimer.current); setInside(false); setOpening(false) }
+  // yönlendirme yazısı: dışarıda ve içeri girince birer kez, birkaç saniye (dokununca kapanır)
+  const [tip, setTip] = useState(true)
+  useEffect(() => {
+    setTip(true)
+    const t = window.setTimeout(() => setTip(false), inside && room ? 4900 : 4000)
+    return () => window.clearTimeout(t)
+  }, [inside, room])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const owner = m.name ? genitive(m.name) : m.of
   // odanın genişliğine göre %; vektör odada eşyalar ve raflarla oranlı olsun diye daha küçük
@@ -1865,13 +1940,56 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setSel(s => (s === i ? null : s)), 2200)
   }
+  // maskot (kilimde ya da dışarıda kapının yanında); boyu ve pozları aynı
+  const catBox = (st: CSSProperties, cls = '') => (
+    <div className={'kn-cat' + cls} style={st} ref={rig ? boxRef : undefined} onClick={e => e.stopPropagation()}>
+            {rig
+        ? (boxW > 0
+          ? (luna
+            ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose as LunaPose | undefined} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
+            : <OrkaLive m={m} life={life} size={Math.round(boxW / ORKA_RATIO)} pose={lPose as OrkaPose | undefined} jump={lJump} hop={lMeow} rest big onTap={() => setLPose(undefined)} />)
+          : <div style={{ width: '100%', aspectRatio: String(luna ? LUNA_RATIO : ORKA_RATIO) }} />)
+        : <MascotBtn m={m} life={life} style={{ width: '100%' }} big />}
+      <span className="kn-cname">{m.name ?? m.label}{m.stageName && <small>{m.stageName}</small>}</span>
+    </div>
+  )
+  // oda (Ömür: ağacın ortasında üst katman; Öztuğ: eskisi gibi sayfada)
+  const roomEl = (
+        <div className={'kn-room' + (room ? ' orman kn-in' : '')} style={room ? { aspectRatio: `${rv.w} / ${rv.h}`, left: cam.room.left, top: cam.room.top, width: cam.room.width } : { backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
+          {room && scene && <NestRoom season={scene.season} night={scene.night} />}
+          <p className="kn-hint">{hintText}</p>
+          {m.rewards.map((r, ri) => {
+            const n = counts.per[ri] ?? 0
+            if (n === 0) return null
+            const [x, y, w, front] = slots[ri % slots.length]
+            return (
+              <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '') + (front ? ' front' : '')} style={room ? { left: `${roomX(x, rv)}%`, top: `${roomY(y, rv)}%`, width: `${roomW(w, rv)}%` } : { left: `${x}%`, top: `${y}%`, width: `${w}%` }}
+                onClick={() => tap(ri, r.en)} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}`}>
+                <img className={sel === ri ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" draggable={false} />
+                {n > 1 && <span className="kn-n">×{n}</span>}
+                {sel === ri && <span className="kn-lbl">{KS_SPK}{r.en || r.name}</span>}
+              </button>
+            )
+          })}
+          {guest && <div className="kn-guest kd-fade" style={room ? { animationDelay: '1.2s', left: `${roomX(27, rv)}%`, bottom: `${100 - roomY(73, rv)}%`, width: `${roomW(6.5, rv)}%` } : { animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
+          {inside && catBox(room ? { width: `${roomW(catW, rv)}%`, left: `${roomX(NEST_ROOM_SEAT.x, rv)}%`, bottom: `${100 - roomY(NEST_ROOM_SEAT.y, rv)}%` } : { width: `${catW}%` })}
+        </div>
+  )
   return (
-    <div className={'kd kf kn' + (room ? ' orman' : '')}>
+    <div className={'kd kf kn' + (room ? ' orman' : '') + (room && !inside ? ' dis' : '') + (room && inside ? ' ic' : '')}>
       <KidsStyle />
       <ForestStyle />
       <style>{NEST_CSS}</style>
-      {room && scene ? <CardScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} view={view} cls="kf-bg" />
-        : <SceneBg cls="kf-bg" forceDay />}
+      {room && scene ? (
+        <div className="kn-cam" style={{ transformOrigin: `${cam.fx}px ${cam.fy}px`, transform: inside ? `translate(${cam.tx}px, ${cam.ty}px) scale(${cam.z})` : 'none' }}>
+          <UnitScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} cls="kf-bg" wide />
+          <div className={'kn-out' + (inside ? ' ic' : '')} style={cam.tree} role={inside ? undefined : 'button'} tabIndex={inside ? -1 : 0} aria-label={inside ? undefined : 'Ağaç evin içine gir'}
+            onClick={inside ? undefined : enter} onKeyDown={inside ? undefined : e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter() } }}>
+            <TreeHouseOutside season={scene.season} night={scene.night} opening={opening && !inside} />
+            {!inside && catBox({ width: '18%', left: '80%', bottom: '3%' }, ' kn-cat-dis')}
+          </div>
+        </div>
+      ) : <SceneBg cls="kf-bg" forceDay />}
       <header className="kn-head">
         <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -1885,37 +2003,22 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
           <span className="kn-count" aria-label={`${counts.total} eşya`}><HeartIcon on /><strong>{counts.total}</strong><span>eşya</span></span>
         </span>
       </header>
+      {room && scene ? (<>
+        {inside && roomEl}
+        {tip && <p key={inside ? 'ic' : 'dis'} className={'kn-tip' + (inside ? ' ic' : '')} onClick={() => setTip(false)}>
+          {inside ? hintText : <>{(m.name ?? m.label).trim()} burada yaşıyor.<b>Kapıya dokun, içeri gir!</b></>}
+        </p>}
+        {inside && (
+          <button type="button" className="kn-exit" onClick={exit}>
+            <TreeHouseIcon size={30} /><span>Dışarı çık</span>
+          </button>
+        )}
+      </>) : (
       <div className="kn-stage">
         <p className="kn-hint out">{hintText}</p>
-        <div className={'kn-room' + (room ? ' orman' : '')} style={room ? { aspectRatio: `${rv.w} / 1000`, width: `min(100%, 1200px, calc((100dvh - 190px) * ${rv.w / 1000}))` } : { backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
-          {room && scene && <NestRoom season={scene.season} night={scene.night} view={rv} />}
-          <p className="kn-hint">{hintText}</p>
-          {m.rewards.map((r, ri) => {
-            const n = counts.per[ri] ?? 0
-            if (n === 0) return null
-            const [x, y, w, front] = slots[ri % slots.length]
-            return (
-              <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '') + (front ? ' front' : '')} style={room ? { left: `${roomX(x, rv)}%`, top: `${y}%`, width: `${roomW(w, rv)}%` } : { left: `${x}%`, top: `${y}%`, width: `${w}%` }}
-                onClick={() => tap(ri, r.en)} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}`}>
-                <img className={sel === ri ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" draggable={false} />
-                {n > 1 && <span className="kn-n">×{n}</span>}
-                {sel === ri && <span className="kn-lbl">{KS_SPK}{r.en || r.name}</span>}
-              </button>
-            )
-          })}
-          {guest && <div className="kn-guest kd-fade" style={room ? { animationDelay: '1.2s', left: `${roomX(27, rv)}%`, width: `${roomW(6.5, rv)}%` } : { animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
-          <div className="kn-cat" style={room ? { width: `${roomW(catW, rv)}%`, left: `${roomX(NEST_ROOM_SEAT.x, rv)}%`, bottom: `${100 - NEST_ROOM_SEAT.y}%` } : { width: `${catW}%` }} ref={rig ? boxRef : undefined}>
-            {rig
-              ? (boxW > 0
-                ? (luna
-                  ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose as LunaPose | undefined} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
-                  : <OrkaLive m={m} life={life} size={Math.round(boxW / ORKA_RATIO)} pose={lPose as OrkaPose | undefined} jump={lJump} hop={lMeow} rest big onTap={() => setLPose(undefined)} />)
-                : <div style={{ width: '100%', aspectRatio: String(luna ? LUNA_RATIO : ORKA_RATIO) }} />)
-              : <MascotBtn m={m} life={life} style={{ width: '100%' }} big />}
-            <span className="kn-cname">{m.name ?? m.label}{m.stageName && <small>{m.stageName}</small>}</span>
-          </div>
-        </div>
+        {roomEl}
       </div>
+      )}
       <RigPreviewBar on={preview && !!rig} name={luna ? 'Luna' : 'Orka'} onCmd={rigCmd} style={{ bottom: 10 }}
         active={lPose ?? (luna ? 'otur' : 'on')}
         items={luna
@@ -3548,3 +3651,4 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
     </>
   )
 }
+
