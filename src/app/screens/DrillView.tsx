@@ -12,6 +12,7 @@ import { adoptNumericDrillProgress, flushDrillPending, mergeNewerDrill, migrateL
 import { formatExpectedForDisplay, splitAcceptedAnswers } from '../answerCheck'
 import { getAccessToken } from '../../auth'
 import { parseCSV, rowsToDrillTopics } from '../sheetParsers'
+import { DRILL_CSS, DrillAnswerBox, DrillBad, DrillFree, DrillGood, DrillHead, DrillIntro, DrillPrompt, stageHint } from './DrillStage'
 
 // ─── Drill yardımcı bileşenleri ──────────────────────────────────────────────
 
@@ -175,13 +176,16 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
   const [retryPool, setRetryPool] = useState<DrillQueueItem[]>([])
   const [usedRetry, setUsedRetry] = useState(false)
   const [answer, setAnswer] = useState('')
-  const [feedback, setFeedback] = useState<null | { kind: 'good' | 'bad' | 'free'; expectedHtml?: string; givenHtml?: string }>(null)
+  const [feedback, setFeedback] = useState<null | { kind: 'good' | 'bad' | 'free'; expectedHtml?: string; givenHtml?: string; closest?: string }>(null)
   const [aiChecking, setAiChecking] = useState(false)
   const [aiResult, setAiResult] = useState<null | { karar: string; mesaj: string }>(null)
   const [aiWrongCount, setAiWrongCount] = useState(0)
   const [aiAvailableThisSession, setAiAvailableThisSession] = useState(true)
   const [quickMode, setQuickMode] = useState<boolean>(() => { try { return localStorage.getItem('nc_drill_quick_mode') === '1' } catch { return false } })
   const [summary, setSummary] = useState<null | { correct: number; wrong: number; stageLabel: string; nextReview: number }>(null)
+  // Yeni yerleşim: aşama açıklaması bir kez (introSeen), sonra "Ne yapıyoruz?" ile açılır.
+  const [introSeen, setIntroSeen] = useState<string[]>([])
+  const [helpOpen, setHelpOpen] = useState(false)
 
   // Konuşmayla cevap: Drill tablosundaki "konusma" sütunu bu aşamayı açtıysa
   // kutunun yanında mikrofon çıkar. Tarayıcı desteklemiyorsa hiç çıkmaz.
@@ -362,6 +366,7 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
     setQueue(q); setIdx(0); setCorrect(0); setWrong(0); setRetryPool([]); setUsedRetry(false)
     setAnswer(''); setFeedback(null); setSummary(null)
     setAiChecking(false); setAiResult(null); setAiWrongCount(0)
+    setIntroSeen([]); setHelpOpen(false)
 
     // AI kullanımı için günlük giriş kotası — yalnızca AI'li konularda,
     // yalnızca Owner olmayan profillerde kontrol edilir. Kota dolmuşsa bu
@@ -523,11 +528,11 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
     logSpeech(isCorrect ? 'correct' : 'wrong')
     if (isCorrect) {
       setFeedback({ kind: 'good' })
-      setTimeout(() => advance(true, item), 450)
+      setTimeout(() => advance(true, item), 1100)
     } else {
       const closest = pickClosestAccepted(acceptedAnswers, given)
       const diff = drillWordDiff(closest, given)
-      setFeedback({ kind: 'bad', ...diff })
+      setFeedback({ kind: 'bad', ...diff, closest })
     }
   }
 
@@ -559,94 +564,71 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
     )
   }
 
-  // ── Active session sub-view ──
+  // ── Active session sub-view ── (yeni yerleşim, 18 Aralık: DrillStage.tsx)
   if (queue) {
     const item = queue[idx]
-    // Aktif konuyu bul (model cümlesini göstermek için)
     const activeTopic = topics.find(t => t.id === activeTopicId)
+    const hint = stageHint(item.stageKey, activeTopic?.hints?.[item.stageKey])
+    const stageOrder: string[] = []
+    queue.forEach(q => { if (!stageOrder.includes(q.stageKey)) stageOrder.push(q.stageKey) })
+    const showIntro = !usedRetry && !introSeen.includes(item.stageKey)
+    const goodSentence = item.expected ? pickClosestAccepted(splitAcceptedAnswers(item.expected), answer) : answer
     return (
-      <div className="anim-slide-down" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button onClick={exitSession} style={{ background: 'none', border: 'none', color: 'var(--muted-foreground)', fontSize: '13px', cursor: 'pointer' }}>← Konu listesine dön</button>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--muted-foreground)', cursor: 'pointer' }}>
+      <div className="anim-slide-down nd" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <style>{DRILL_CSS}</style>
+        <div className="nd-head-row">
+          <button type="button" className="nd-back" onClick={exitSession}>← Konu listesine dön</button>
+          <label className="nd-quick">
             <input type="checkbox" checked={quickMode} onChange={toggleQuickMode} />
             Hızlı mod (yazmadan kendi kendini değerlendir)
           </label>
         </div>
-        <div style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '16px', padding: '24px' }}>
-          {/* Aşama başlığı + sayaç */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.06em', color: accent, fontWeight: 600 }}>{item.stageName}{usedRetry ? ' · tekrar' : ''}</span>
-            <span style={{ fontSize: '12px', color: 'var(--muted-foreground)' }}>{idx + 1} / {queue.length}</span>
-          </div>
-
-          {/* Aşama açıklaması — sadece Sheet'te bu aşama için bir hint yazılmışsa gösterilir */}
-          {activeTopic?.hints?.[item.stageKey] && (
-            <div style={{ fontSize: '11px', color: 'var(--muted-foreground)', background: 'var(--secondary)', borderRadius: '7px', padding: '7px 10px', marginBottom: '12px' }}>
-              {renderInlineMarkup(activeTopic.hints[item.stageKey] ?? '')}
-            </div>
-          )}
+        <div className="nd-card">
+          <DrillHead queue={queue} idx={idx} retry={usedRetry} target={activeTopic?.target || ''} hint={showIntro ? '' : hint}
+            helpOpen={helpOpen} onHelp={() => setHelpOpen(v => !v)} />
 
           {activeTopic?.modelMismatchWarning && (
-            <div style={{ fontSize: '11px', color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: '7px', padding: '7px 10px', marginBottom: '12px' }}>
+            <div className="nd-hintbox" style={{ background: '#fdeeeb', color: '#9a3b28' }}>
               ⚠ {activeTopic.modelMismatchWarning}: model sayısı ile "||" grup sayısı tutmuyor — eşleşme kaymış olabilir, sheet'i kontrol et.
             </div>
           )}
-
           {activeTopic?.speechWarning && (
-            <div style={{ fontSize: '11px', color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: '7px', padding: '7px 10px', marginBottom: '12px' }}>
+            <div className="nd-hintbox" style={{ background: '#fdeeeb', color: '#9a3b28' }}>
               ⚠ "konusma" sütununda tanınmayan değer: {activeTopic.speechWarning} — yok sayıldı, sheet'i kontrol et.
             </div>
           )}
-
           {activeTopic?.missingModelWarning && (
-            <div style={{ fontSize: '11px', color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: '7px', padding: '7px 10px', marginBottom: '12px' }}>
+            <div className="nd-hintbox" style={{ background: '#fdeeeb', color: '#9a3b28' }}>
               ⚠ {activeTopic.missingModelWarning}: ipucu var ama model hücresi boş — bu aşamada model görünmeyecek, sheet'i kontrol et.
             </div>
           )}
 
-          {/* Model cümle — sadece bu aşamanın kendi model hücresi doluysa görünür.
-              Boşsa hiçbir yerden model çekilmez, kutu gösterilmez. */}
-          {(() => {
-            const activeModel = item.resolvedModel || ''
-            if (!activeModel) return null
-            return (
-              <div style={{
-                background: '#EEF2FF', border: '1px solid rgba(99,102,241,0.25)',
-                borderRadius: '10px', padding: '12px 16px', marginBottom: '12px',
-              }}>
-                <div style={{ fontSize: '10px', color: '#6366F1', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 600, marginBottom: '5px' }}>Model</div>
-                <div style={{ fontSize: '15px', color: '#1E1B4B', fontWeight: 500, lineHeight: 1.5 }}>{renderInlineMarkup(activeModel)}</div>
-              </div>
-            )
-          })()}
+          {showIntro ? (
+            <DrillIntro stageKey={item.stageKey} hint={hint} count={queue.filter(q => q.stageKey === item.stageKey).length}
+              step={stageOrder.indexOf(item.stageKey) + 1} steps={stageOrder.length}
+              onStart={() => { setIntroSeen(v => [...v, item.stageKey]); setHelpOpen(false) }} />
+          ) : (<>
+          <DrillPrompt item={item} />
 
-          {/* Cue (ipucu) kutusu */}
-          <div style={{ background: 'var(--secondary)', borderRadius: '10px', padding: '18px', textAlign: 'center', marginBottom: '16px' }}>
-            <div style={{ fontSize: '10px', color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '6px' }}>İpucu</div>
-            <div style={{ fontSize: '18px' }}>{renderInlineMarkup(item.cue)}</div>
-          </div>
-
-          {/* ── Yazma modu: giriş alanı + Kontrol et + Cevabı gör ── */}
+          {/* ── Yazma modu: büyük giriş alanı + Kontrol et + Cevabı gör ── */}
           {!quickMode && !feedback && !aiResult && (
             <div>
               {canSpeak && activeTopic?.speech?.includes(item.stageKey) && (
                 <DrillSpeechNotice heard={drillSpeech.heard} listening={drillSpeech.rec.listening} interim={drillSpeech.rec.interim} errorText={drillSpeech.rec.errorText} />
               )}
-              <DrillInputArea
+              <DrillAnswerBox
                 answer={answer}
-                onAnswerChange={setAnswer}
+                onChange={setAnswer}
                 onCheck={checkAnswer}
                 onSkip={() => advance(false, item)}
                 expected={item.expected}
+                resetKey={`${usedRetry ? 'r' : ''}${idx}`}
                 micSlot={canSpeak && activeTopic?.speech?.includes(item.stageKey)
                   ? <MicButton listening={drillSpeech.rec.listening} onClick={() => { drillSpeech.rec.clearError(); drillSpeech.rec.toggle() }} />
                   : undefined}
               />
               {aiChecking && (
-                <div style={{ marginTop: '10px', fontSize: '12px', color: 'var(--muted-foreground)' }}>
-                  Kontrol ediliyor...
-                </div>
+                <div className="nd-free-note" style={{ marginTop: '10px' }}>Kontrol ediliyor...</div>
               )}
             </div>
           )}
@@ -655,10 +637,10 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
           {aiResult && (
             <div>
               <div style={{
-                background: aiResult.karar === 'dogru' ? '#F0FDF4' : (aiResult.karar === 'aciklama' ? '#EFF6FF' : (aiResult.karar === 'hata' ? '#FEF3C7' : '#FEF2F2')),
-                border: `1px solid ${aiResult.karar === 'dogru' ? 'rgba(34,197,94,0.3)' : (aiResult.karar === 'aciklama' ? 'rgba(59,130,246,0.3)' : (aiResult.karar === 'hata' ? '#FDE68A' : 'rgba(220,38,38,0.25)'))}`,
+                background: aiResult.karar === 'dogru' ? '#F0FDF4' : (aiResult.karar === 'aciklama' ? '#EFF6FF' : (aiResult.karar === 'hata' ? '#F4F5FA' : '#FEF2F2')),
+                border: `1px solid ${aiResult.karar === 'dogru' ? 'rgba(34,197,94,0.3)' : (aiResult.karar === 'aciklama' ? 'rgba(59,130,246,0.3)' : (aiResult.karar === 'hata' ? '#E3E5EF' : 'rgba(220,38,38,0.25)'))}`,
                 borderRadius: '9px', padding: '12px 14px', fontSize: '13px', lineHeight: 1.6,
-                color: aiResult.karar === 'dogru' ? '#166534' : (aiResult.karar === 'aciklama' ? '#1E40AF' : (aiResult.karar === 'hata' ? '#92400E' : '#991B1B')),
+                color: aiResult.karar === 'dogru' ? '#166534' : (aiResult.karar === 'aciklama' ? '#1E40AF' : (aiResult.karar === 'hata' ? '#3C4560' : '#991B1B')),
               }}>
                 {aiResult.mesaj}
               </div>
@@ -690,41 +672,17 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
             />
           )}
 
-          {/* ── Feedback: free production ── */}
           {feedback?.kind === 'free' && (
-            <div>
-              <div style={{ fontSize: '13px', marginBottom: '4px' }}><b>Cevabın:</b> {answer || '(boş)'}</div>
-              <div style={{ fontSize: '12px', color: 'var(--muted-foreground)', marginBottom: '10px' }}>Tek doğru cevap yok — kendi kendini değerlendir.</div>
-              {/* Cevabı gör — free production'da da göster */}
-              {item.expected && (
-                <DrillRevealInline expected={item.expected} accent={accent} />
-              )}
-              <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button onClick={() => advance(true, item)} style={{ flex: 1, background: accent, color: '#fff', border: 'none', borderRadius: '9px', padding: '10px', fontSize: '13px', cursor: 'pointer' }}>Doğru üretebildim</button>
-                <button onClick={() => advance(false, item)} style={{ flex: 1, background: 'var(--secondary)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: '9px', padding: '10px', fontSize: '13px', cursor: 'pointer' }}>Zorlandım</button>
-              </div>
-            </div>
+            <DrillFree answer={answer} expected={item.expected} onOk={() => advance(true, item)} onHard={() => advance(false, item)} />
           )}
-
-          {/* ── Feedback: yanlış ── */}
           {feedback?.kind === 'bad' && (
-            <div>
-              <div style={{ fontSize: '13px', color: '#DC2626', marginBottom: '8px' }}>Farklı.</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', lineHeight: 1.7, marginBottom: '10px' }}>
-                Beklenen: <span dangerouslySetInnerHTML={{ __html: feedback.expectedHtml || '' }} /><br />
-                Yazdığın: <span dangerouslySetInnerHTML={{ __html: feedback.givenHtml || '' }} />
-              </div>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button onClick={() => advance(false, item)} style={{ flex: 1, background: 'var(--secondary)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: '9px', padding: '10px', fontSize: '13px', cursor: 'pointer' }}>Gerçek hata — tekrar listesine ekle</button>
-                <button onClick={() => advance(true, item)} style={{ flex: 1, background: accent, color: '#fff', border: 'none', borderRadius: '9px', padding: '10px', fontSize: '13px', cursor: 'pointer' }}>Sadece yazım farkı — doğru say</button>
-              </div>
-            </div>
+            <DrillBad expected={feedback.closest || item.expected || ''} given={answer}
+              onReal={() => advance(false, item)} onTypo={() => advance(true, item)} />
           )}
-
-          {/* ── Feedback: doğru ── */}
           {feedback?.kind === 'good' && (
-            <div style={{ fontSize: '13px', color: '#059669' }}>Doğru.</div>
+            <DrillGood sentence={goodSentence} model={item.stageKey === 'cue_response' || item.stageKey === 'question' ? undefined : item.resolvedModel} />
           )}
+          </>)}
         </div>
       </div>
     )
@@ -765,8 +723,8 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{
                         fontSize: '11px', padding: '3px 9px', borderRadius: '999px', whiteSpace: 'nowrap',
-                        color: due ? '#B45309' : p ? '#047857' : accent,
-                        background: due ? '#FEF3C7' : p ? '#D1FAE5' : accentSoft,
+                        color: due ? '#1D4F91' : p ? '#047857' : accent,
+                        background: due ? '#E6EEFB' : p ? '#D1FAE5' : accentSoft,
                       }}>
                         {due ? 'review zamanı' : p ? DRILL_REVIEW_STAGES[p.reviewStage].label + ' aşamasında' : 'yeni'}
                       </span>
@@ -828,7 +786,7 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
                     <div style={{ fontSize: '13px', fontWeight: 600 }}>{t.label}</div>
                     <div style={{ fontSize: '11px', color: 'var(--muted-foreground)', marginTop: '2px' }}>{t.target}</div>
                   </div>
-                  <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '999px', color: '#B45309', background: '#FEF3C7', whiteSpace: 'nowrap' }}>review zamanı</span>
+                  <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '999px', color: '#1D4F91', background: '#E6EEFB', whiteSpace: 'nowrap' }}>review zamanı</span>
                 </button>
               ))}
             </div>
@@ -857,8 +815,8 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
                   </div>
                   <span style={{
                     fontSize: '11px', padding: '3px 9px', borderRadius: '999px', whiteSpace: 'nowrap',
-                    color: due ? '#B45309' : p ? '#047857' : accent,
-                    background: due ? '#FEF3C7' : p ? '#D1FAE5' : accentSoft,
+                    color: due ? '#1D4F91' : p ? '#047857' : accent,
+                    background: due ? '#E6EEFB' : p ? '#D1FAE5' : accentSoft,
                   }}>
                     {due ? 'review zamanı' : p ? DRILL_REVIEW_STAGES[p.reviewStage].label + ' aşamasında' : 'yeni'}
                   </span>

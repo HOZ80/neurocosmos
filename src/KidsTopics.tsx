@@ -40,6 +40,7 @@ import { createContext, useContext, Fragment } from 'react'
 import { SceneProvider, SceneBg, SceneTile, useScene, OceanRain, MoonCorner, WeatherLayer, FOREST_W, FOREST_H, OCEAN_W, OCEAN_H } from './KidsSky'
 import { UnitScene } from './UnitScene'
 import { CardScene, LunaLog, useCardView } from './CardScene'
+import { NestRoom, NEST_ROOM_SLOTS, NEST_ROOM_SEAT, useRoomView, roomX, roomW } from './NestRoom'
 import { OceanScene } from './OceanScene'
 import { ForestMap, forestLayout } from './ForestMap'
 import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } from './activityStore'
@@ -1755,7 +1756,9 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // YUVA (3B, 1 Aralık): Figma Make'teki "Yuvam" – ormanın üstünde çerçeveli
-// ağaç ev odası (resim: public/kids/nest-forest.webp, 1536×1024). Kazanılan
+// ağaç ev odası. 18 Aralık: Ömür'ün odası mantarlı serinin tarzında çizilmiş vektör
+// oda (NestRoom.tsx; mevsim/gece, sallanan fener), arkası kart ekranlarının sahnesi
+// (CardScene); sahne bilgisi yoksa eski resim (nest-forest.webp). Kazanılan
 // eşyalar odadaki SABİT YERLERE dizilir (1. eşya 1. yere…); kazanılmamış yer
 // boş durur (gri/soluk hâl yok). Eşyaya dokununca İngilizce adı söylenir ve
 // kısa süre 🔊 etiketiyle görünür (ezber/soru yok). Kedi kilimin ortasında,
@@ -1801,6 +1804,18 @@ const NEST_CSS = `
 .kn-cname small{display:block;margin-top:2px;font:700 10px 'Nunito',sans-serif;opacity:.8;text-align:center}
 .kn-guest{position:absolute;z-index:3;left:8%;bottom:8%;width:8%}
 .kn-guest img{width:100%}
+/* vektör oda: çerçeve yok, gövde sahnenin üstünde ekranın altına oturur; tacı yukarı taşar */
+.kn.orman{display:flex;flex-direction:column}
+.kn.orman .kn-stage{flex:1;justify-content:flex-end;padding:24px 0 0}
+.kn-room.orman{border:0;border-radius:0;background:none;box-shadow:none;overflow:visible}
+.kn-room .nr{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
+/* vektör odada yönlendirme yazısı odanın içinde değil, tacın üstünde (rafları kapatmasın) */
+.kn.orman .kn-room .kn-hint{display:none}
+.kn.orman .kn-hint.out{display:block;position:relative;left:auto;top:auto;z-index:4;max-width:min(560px,92%);margin:0 auto -34px;transform:rotate(-1deg)}
+.kn-room.orman .kn-guest{left:27%;bottom:27%;width:6.5%;z-index:2}
+/* vektör odada kedinin kutusu ayak çizgisinde biter (kilimin ortası); ad etiketi altına taşar */
+.kn-room.orman .kn-cat .kn-cname{position:absolute;top:100%;left:50%;margin-top:-4px;transform:translateX(-50%)}
+.kn-item.front{z-index:5}
 .kn-title small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:640px){.kn-head{gap:8px;width:calc(100% - 20px)}.kn-title h1{font-size:28px}.kn-count{padding:6px 9px 5px;gap:4px}.kn-count strong{font-size:18px}.kn-count span{display:none}.kn-count img{width:18px;height:18px}.kn-ticon{width:46px;height:46px}.kn-ticon svg{width:34px;height:34px}.kn-stage{padding:10px 10px 16px}.kn-room{border-width:5px;border-radius:24px}.kn-room .kn-hint{display:none}.kn-hint.out{display:block;position:static;max-width:none;margin:0 auto 10px;transform:none}.kn-cname{font-size:13px}}
 `
@@ -1827,13 +1842,19 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
     else setLPose(c === 'otur' || c === 'on' ? undefined : c)
   }
   const ocean = useOcean()
+  const scene = useScene()
+  const view = useCardView()
+  const room = !ocean && !!scene                                  // vektör oda (Ömür)
+  const rv = useRoomView()
+  const slots: [number, number, number, number?][] = room ? NEST_ROOM_SLOTS : NEST_SLOTS
   const stage = stageOf(counts.trophies)
   const [guest] = useState(() => (Math.random() < 0.3 ? m.guests[Math.floor(Math.random() * m.guests.length)] : null))
   const [sel, setSel] = useState<number | null>(null)
   const timer = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const owner = m.name ? genitive(m.name) : m.of
-  const catW = Math.round((luna ? 24 : rig === 'orka' ? 22 : 20) * (m.nestScale ?? STAGE_SCALE[stage]))   // odanın genişliğine göre %
+  // odanın genişliğine göre %; vektör odada eşyalar ve raflarla oranlı olsun diye daha küçük
+  const catW = Math.round((room ? 15 : luna ? 24 : rig === 'orka' ? 22 : 20) * (m.nestScale ?? STAGE_SCALE[stage]))
   const hintText = counts.total > 0
     ? <>Kazandığın eşyalar burada seni bekliyor.<b>Adını duymak için birine dokun!</b></>
     : <>Henüz eşya yok.<b>Ünitenin bütün duraklarını bitir, {(m.name ?? m.label).trim()} için hediye kazan!</b></>
@@ -1845,11 +1866,12 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
     timer.current = window.setTimeout(() => setSel(s => (s === i ? null : s)), 2200)
   }
   return (
-    <div className="kd kf kn">
+    <div className={'kd kf kn' + (room ? ' orman' : '')}>
       <KidsStyle />
       <ForestStyle />
       <style>{NEST_CSS}</style>
-      <SceneBg cls="kf-bg" forceDay />
+      {room && scene ? <CardScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} view={view} cls="kf-bg" />
+        : <SceneBg cls="kf-bg" forceDay />}
       <header className="kn-head">
         <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -1865,14 +1887,15 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
       </header>
       <div className="kn-stage">
         <p className="kn-hint out">{hintText}</p>
-        <div className="kn-room" style={{ backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
+        <div className={'kn-room' + (room ? ' orman' : '')} style={room ? { aspectRatio: `${rv.w} / 1000`, width: `min(100%, 1200px, calc((100dvh - 190px) * ${rv.w / 1000}))` } : { backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
+          {room && scene && <NestRoom season={scene.season} night={scene.night} view={rv} />}
           <p className="kn-hint">{hintText}</p>
           {m.rewards.map((r, ri) => {
             const n = counts.per[ri] ?? 0
             if (n === 0) return null
-            const [x, y, w] = NEST_SLOTS[ri % NEST_SLOTS.length]
+            const [x, y, w, front] = slots[ri % slots.length]
             return (
-              <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '')} style={{ left: `${x}%`, top: `${y}%`, width: `${w}%` }}
+              <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '') + (front ? ' front' : '')} style={room ? { left: `${roomX(x, rv)}%`, top: `${y}%`, width: `${roomW(w, rv)}%` } : { left: `${x}%`, top: `${y}%`, width: `${w}%` }}
                 onClick={() => tap(ri, r.en)} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}`}>
                 <img className={sel === ri ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" draggable={false} />
                 {n > 1 && <span className="kn-n">×{n}</span>}
@@ -1880,8 +1903,8 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
               </button>
             )
           })}
-          {guest && <div className="kn-guest kd-fade" style={{ animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
-          <div className="kn-cat" style={{ width: `${catW}%` }} ref={rig ? boxRef : undefined}>
+          {guest && <div className="kn-guest kd-fade" style={room ? { animationDelay: '1.2s', left: `${roomX(27, rv)}%`, width: `${roomW(6.5, rv)}%` } : { animationDelay: '1.2s' }}><img className="kd-bob" src={IMG(guest.img)} alt={guest.name} /></div>}
+          <div className="kn-cat" style={room ? { width: `${roomW(catW, rv)}%`, left: `${roomX(NEST_ROOM_SEAT.x, rv)}%`, bottom: `${100 - NEST_ROOM_SEAT.y}%` } : { width: `${catW}%` }} ref={rig ? boxRef : undefined}>
             {rig
               ? (boxW > 0
                 ? (luna
