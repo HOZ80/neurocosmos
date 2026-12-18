@@ -25,6 +25,7 @@ import type { FSeason } from './sceneKit'
 import { useScene } from './KidsSky'
 import { FP, FP_PAL } from './forestParts'
 import { FA } from './forestAnimals'
+import { FK } from './forestSnow'
 
 export const MAP_PER_SECTION = 8
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
@@ -145,7 +146,7 @@ interface Theme {
   path: string; pathSpot: string; clearRim: string; clear: string; clearIn: string
   water: string; water2: string; waterEdge: string; rock: string; rock2: string; rock3: string
   wood: string; wood2: string; wood3: string; plank: string; roof: string; roof2: string; roofSpot: string; win: string
-  fg: string; snow: boolean
+  fg: string; snow: boolean; kar: string; kar2: string
 }
 function themeOf(season: FSeason, night: boolean): Theme {
   const base: Theme = {
@@ -155,7 +156,7 @@ function themeOf(season: FSeason, night: boolean): Theme {
     path: '#ab6a47', pathSpot: '#9c603e', clearRim: '#935530', clear: '#b78b57', clearIn: '#d2a56c',
     water: '#87d0cc', water2: '#6abcb1', waterEdge: '#2da59b', rock: '#7b8052', rock2: '#a7b480', rock3: '#436533',
     wood: '#b27453', wood2: '#935530', wood3: '#572f1a', plank: '#8c654c', roof: '#ca4929', roof2: '#f26438', roofSpot: '#f68b67', win: '#2c1308',
-    fg: '#052413', snow: false,
+    fg: '#052413', snow: false, kar: '#ffffff', kar2: '#cdebec',
   }
   if (season === 'ilkbahar') Object.assign(base, {
     // 6998555
@@ -189,8 +190,13 @@ type PartName = keyof typeof FP & string
 const TREES = ['agac-01', 'agac-02', 'agac-03', 'agac-04', 'agac-05', 'agac-06', 'agac-07', 'agac-08', 'agac-09']
 const partH = (n: string) => FP[n].b[3]
 const partW = (n: string) => FP[n].b[2]
-function partDefs(season: FSeason, night: boolean, fgDark: string): string {
+function partDefs(season: FSeason, night: boolean, fgDark: string, T: Theme): string {
   let s = ''
+  // Kış: taç kümelerinin üstünde lapa lapa kar (forestSnow.ts) — her kopyaya eklenir
+  const kar = (name: string) => {
+    const K = season === 'kis' ? FK[name] : undefined
+    return K ? `<path fill="${T.kar2}" fill-rule="evenodd" d="${K[0]}"/><path fill="${T.kar}" fill-rule="evenodd" d="${K[1]}"/>` : ''
+  }
   for (const name of Object.keys(FP) as PartName[]) {
     const P = FP[name]
     const vs = TREES.includes(name) || name.startsWith('cali') || name === 'egrelti' || name === 'ot' || name === 'yapraklar-02' ? [0, 1, 2] : [0]
@@ -202,15 +208,20 @@ function partDefs(season: FSeason, night: boolean, fgDark: string): string {
         if (night) c = nightOf(c)
         g += `<path fill="${c}" d="${d}"/>`
       }
-      s += `<g id="fp-${name}-${v}">${g}</g>`
+      s += `<g id="fp-${name}-${v}">${g}${kar(name)}</g>`
     }
   }
   // Ön plan siluetleri: serideki gibi tek renk koyu çalı/eğrelti (koyu yeşil)
   for (const name of ['cali-01', 'cali-02', 'cali-04', 'egrelti', 'yapraklar-02', 'ot']) {
-    s += `<g id="fp-${name}-fg">${FP[name].p.map(([, d]) => `<path fill="${fgDark}" d="${d}"/>`).join('')}</g>`
+    s += `<g id="fp-${name}-fg">${FP[name].p.map(([, d]) => `<path fill="${fgDark}" d="${d}"/>`).join('')}${kar(name)}</g>`
   }
   // Tek renkli kopyalar (renk dıştaki <g fill> ile verilir): uzak siluetler
-  for (const name of ['uzak-agac-01', 'uzak-agac-02']) s += `<g id="fp-${name}-sil">${FP[name].p.map(([, d]) => `<path d="${d}"/>`).join('')}</g>`
+  for (const name of ['uzak-agac-01', 'uzak-agac-02', ...TREES]) s += `<g id="fp-${name}-sil">${FP[name].p.map(([, d]) => `<path d="${d}"/>`).join('')}${kar(name)}</g>`
+  // Ufkun en yakın katı: serinin ağaçları iki tonlu uzak renkte (koyu kısımlar
+  // tepenin koyu tonu, açık kümeler ve ışık lekeleri orta tonu) — ünite sayfasındaki uzak orman gibi
+  for (const name of TREES) {
+    s += `<g id="fp-${name}-h">${FP[name].p.map(([ci, d]) => `<path fill="${lum(leafColor(FP_PAL[ci], 'yaz', 0)) > 100 ? T.hill[1] : T.hill[2]}" d="${d}"/>`).join('')}${kar(name)}</g>`
+  }
   return s
 }
 const use = (name: string, v: number | string, x: number, y: number, s: number, flip = false) =>
@@ -219,62 +230,6 @@ const use = (name: string, v: number | string, x: number, y: number, s: number, 
 // ── Kodla çizilen öğeler (serinin renkleri ve dili) ─────────────────────────
 const ell = (x: number, y: number, rx: number, ry: number) => `M${f1(x - rx)} ${f1(y)}a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(2 * rx)} 0a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(-2 * rx)} 0Z`
 const P_ = (fill: string, d: string, extra = '') => `<path fill="${fill}" d="${d}"${extra}/>`
-
-// Ağaç ev: serinin bir ağacının üstünde, kırmızı mantar tonlu çatı (yerel ölçü: genişlik ~130)
-function treeHouseSvg(T: Theme, ladder: number): string {
-  let s = ''
-  // payandalar
-  s += P_(T.wood3, 'M-40 14 L-8 60 L-2 56 L-32 12Z M40 14 L8 60 L2 56 L32 12Z')
-  // merdiven (platformdan yere)
-  const lx = -50
-  s += P_(T.wood3, `M${lx - 9} 8 h5 v${f1(ladder)} h-5Z M${lx + 9} 8 h5 v${f1(ladder)} h-5Z`)
-  for (let y = 22; y < ladder; y += 16) s += P_(T.wood2, `M${lx - 6} ${y} h17 v4 h-17Z`)
-  // platform
-  s += P_(T.plank, 'M-66 0 H66 V9 H-66Z') + P_(T.wood3, 'M-66 9 H66 V14 H-66Z')
-  // duvar + tahta çizgileri + gölge tarafı
-  s += P_(T.wood, 'M-40 0 V-62 H40 V0Z')
-  for (let y = -52; y < 0; y += 11) s += P_(T.wood2, `M-40 ${y} H40 V${y + 2.2} H-40Z`)
-  s += P_(T.wood2, 'M28 0 V-62 H40 V0Z', ' opacity=".55"')
-  // kapı + pencere
-  s += P_(T.wood3, 'M-24 0 V-26 Q-24 -38 -13 -38 Q-2 -38 -2 -26 V0Z')
-  s += `<circle cx="-7" cy="-16" r="2" fill="${T.roofSpot}"/>`
-  s += `<circle cx="20" cy="-34" r="10" fill="${T.wood3}"/><circle class="fm-win" cx="20" cy="-34" r="7" fill="${T.win}"/>`
-  s += P_(T.wood3, 'M19 -41 h2 v14 h-2Z M13 -35 h14 v2 h-14Z')
-  // çatı (mantar ev gibi kırmızı, açık ışık lekeli)
-  s += P_(T.roof, 'M-56 -56 Q-44 -64 -6 -100 Q0 -105 6 -100 Q44 -64 56 -56 Q58 -50 50 -50 H-50 Q-58 -50 -56 -56Z')
-  s += P_(T.roof2, 'M-50 -55 Q-38 -64 -4 -96 Q-14 -76 -20 -58 Q-34 -54 -50 -55Z')
-  s += P_(T.roofSpot, ell(-22, -70, 6, 3.6) + ell(16, -78, 4.5, 3) + ell(30, -62, 5, 3))
-  // korkuluk
-  for (const x of [-64, -44, 44, 64]) s += P_(T.wood3, `M${x - 2} 0 v-20 h4 v20Z`)
-  s += P_(T.wood3, 'M-66 -20 H-40 V-16 H-66Z M40 -20 H66 V-16 H40Z')
-  return s
-}
-
-// Kütük kulübe (yerel ölçü: genişlik ~170, taban 0)
-function cabinSvg(T: Theme): string {
-  let s = ''
-  // bacadan önce çatı arkası
-  s += P_(T.rock, 'M36 -128 H54 V-80 H36Z') + P_(T.rock3, 'M33 -134 H57 V-126 H33Z')
-  // kütükler
-  for (let i = 0; i < 7; i++) {
-    const y = -10 - i * 10
-    s += P_(i % 2 ? T.plank : T.wood2, `M-72 ${y - 5} H72 Q76 ${y} 72 ${y + 5} H-72 Q-76 ${y} -72 ${y - 5}Z`)
-    s += `<circle cx="-74" cy="${y}" r="5.2" fill="${T.clearIn}"/><circle cx="74" cy="${y}" r="5.2" fill="${T.clearIn}"/>`
-    s += `<circle cx="-74" cy="${y}" r="2.2" fill="${T.wood2}"/><circle cx="74" cy="${y}" r="2.2" fill="${T.wood2}"/>`
-  }
-  // kapı, pencereler
-  s += P_(T.wood3, 'M-14 0 V-40 Q-14 -50 0 -50 Q14 -50 14 -40 V0Z')
-  for (const x of [-48, 48]) {
-    s += P_(T.wood3, `M${x - 14} -52 H${x + 14} V-26 H${x - 14}Z`)
-    s += `<path class="fm-win" fill="${T.win}" d="M${x - 10} -48 H${x + 10} V-30 H${x - 10}Z"/>`
-    s += P_(T.wood3, `M${x - 1.2} -48 h2.4 v18 h-2.4Z M${x - 10} -40 h20 v2.4 h-20Z`)
-  }
-  // çatı
-  s += P_(T.wood3, 'M-92 -64 L-4 -122 Q0 -125 4 -122 L92 -64 Q94 -58 86 -58 H-86 Q-94 -58 -92 -64Z')
-  s += P_(T.wood2, 'M-84 -64 L-4 -116 L-12 -100 L-70 -64Z')
-  s += P_(T.win === '#fec031' ? T.wood3 : '#2c1308', 'M-92 -60 H92 V-56 H-92Z', ' opacity=".5"')
-  return s
-}
 
 // Kamp ateşi (yerel: taban 0, genişlik ~60)
 function fireSvg(T: Theme): string {
@@ -555,31 +510,36 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
   for (const [fx, y, s, n0] of clouds) back += `<g opacity="${night ? 0.3 : 1}">${use(n0, 0, fx * W, y * u, s * u)}</g>`
   // uzak tepeler (3 ton, serideki gibi)
   back += `<path d="${hillPath(W, yh - 70 * u, 55 * u, 0.006, k * 1.3, yh + 40)}" fill="${T.hill[0]}"/>`
-  for (let row = 0; row < 2; row++) {
-    let gg = ''
-    const base = yh - (row ? 6 : 30) * u
-    for (let x = -30; x < W + 30; ) {
-      const n0 = r() < 0.5 ? 'uzak-agac-01' : 'uzak-agac-02', s = (row ? 0.42 : 0.3) * u * (0.8 + r() * 0.45)
-      gg += `<use href="#fp-${n0}-sil" transform="translate(${f1(x)} ${f1(base + r() * 8)}) scale(${(r() < 0.5 ? -s : s).toFixed(3)} ${s.toFixed(3)})"/>`
-      x += partW(n0) * s * (0.4 + r() * 0.3)
+  // Ufuk ormanı: 3 kat, uzaktan öne koyulaşır; boylar değişken, aralarda boşluk;
+  // her katın alt kenarı yumuşak, açık renkli sise karışır (ünite sayfasındaki uzak orman gibi)
+  const mist = (y0: number, y1: number, op: number, ph: number) => {
+    let top = `M-20 ${f1(y0)}`, bot = ''
+    for (let x = -20; x <= W + 20; x += 20) {
+      top += ` L${x} ${f1(y0 + Math.sin(x * 0.011 + ph) * 3.5 * u + Math.sin(x * 0.031 + ph * 2) * 2 * u)}`
+      bot = ` L${x} ${f1(y1 + Math.sin(x * 0.008 + ph + 1) * 3 * u)}` + bot
     }
-    back += `<g fill="${T.hill[row + 1]}">${gg}</g>`
+    return P_(T.stripe, top + bot + 'Z', ` opacity="${op}"`)
   }
-  back += `<path d="${hillPath(W, yh + 4, 10 * u, 0.012, k + 2, yh + 40)}" fill="${T.hill[2]}"/>`
-  // ufuk önünde sık, kesintisiz orman şeridi (serinin ağaçları, bitişik)
+  const hz = (y: number) => y + (r() - 0.5) * 5 * u
   {
-    let band = '', band2 = ''
+    // 1. kat (en uzak): serinin uzak ağaç siluetleri, tepenin açık tonunda
+    let gg = ''
+    for (let x = -30; x < W + 30; ) {
+      const n0 = r() < 0.5 ? 'uzak-agac-01' : 'uzak-agac-02', s = u * (0.24 + r() * 0.26) * (r() < 0.18 ? 1.35 : 1)
+      gg += `<use href="#fp-${n0}-sil" transform="translate(${f1(x)} ${f1(hz(yh - 34 * u))}) scale(${(r() < 0.5 ? -s : s).toFixed(3)} ${s.toFixed(3)})"/>`
+      x += partW(n0) * s * (r() < 0.2 ? 0.9 + r() * 0.4 : 0.35 + r() * 0.3)
+    }
+    back += `<g fill="${T.hill[0]}">${gg}</g>` + mist(yh - 44 * u, yh - 20 * u, 0.6, k)
+    // 2. kat: serinin ağaçları tek renk, tepenin orta tonunda
+    gg = ''
     for (let x = -40; x < W + 40; ) {
-      const n0 = TREES[Math.floor(r() * TREES.length)], hgt = (62 + r() * 34) * u, s = hgt / partH(n0)
-      band += use(n0, 2, x, yh + 8 * u + r() * 4 * u, s, r() < 0.5)
-      x += partW(n0) * s * (0.42 + r() * 0.18)
+      const n0 = TREES[Math.floor(r() * TREES.length)], hgt = (46 + r() * 40) * u * (r() < 0.15 ? 1.3 : 1), s = hgt / partH(n0)
+      gg += `<use href="#fp-${n0}-sil" transform="translate(${f1(x)} ${f1(hz(yh - 10 * u))}) scale(${(r() < 0.5 ? -s : s).toFixed(4)} ${s.toFixed(4)})"/>`
+      x += partW(n0) * s * (r() < 0.15 ? 0.95 + r() * 0.5 : 0.4 + r() * 0.25)
     }
-    for (let x = -20; x < W + 40; ) {
-      const n0 = TREES[Math.floor(r() * TREES.length)], hgt = (48 + r() * 26) * u, s = hgt / partH(n0)
-      band2 += use(n0, r() < 0.5 ? 0 : 1, x, yh + 20 * u + r() * 4 * u, s, r() < 0.5)
-      x += partW(n0) * s * (0.5 + r() * 0.3)
-    }
-    back += band + band2
+    back += `<g fill="${T.hill[1]}">${gg}</g>` + mist(yh - 22 * u, yh + 2 * u, 0.5, k + 2)
+  }
+  {
     // gökte süzülen kuş sürüsü (prototipteki gibi tek sürü, 26 sn)
     const kb = FP['kus'], ks = 0.34 * u
     let birds = ''
@@ -592,7 +552,37 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
 
   // ---- Zemin: serideki katmanlı yeşil bantlar, açık lekeler, "v" otlar ----
   let ground = `<rect x="-10" y="${yh - 2}" width="${W + 20}" height="${secH - yh + 12}" fill="${T.ground}"/>`
-  ground += P_(T.dark, `M-20 ${f1(yh + 6 * u)} H${W + 20} V${f1(yh + 30 * u)} H-20Z`, ' opacity=".45"')
+  {
+    // 3. kat (ufkun en yakını): serinin ağaçları iki tonlu uzak renkte, öbek öbek
+    let gg = '', inGroup = 0
+    for (let x = -40; x < W + 40; ) {
+      const n0 = TREES[Math.floor(r() * TREES.length)], hgt = (40 + r() * 32) * u * (r() < 0.15 ? 1.3 : 1), s = hgt / partH(n0)
+      gg += use(n0, 'h', x, hz(yh + 10 * u), s, r() < 0.5)
+      const w = partW(n0) * s
+      if (++inGroup >= 2 + Math.floor(r() * 3)) { inGroup = 0; x += w * (0.8 + r() * 0.8) } else x += w * (0.42 + r() * 0.2)
+    }
+    ground += gg + mist(yh - 14 * u, yh + 12 * u, 0.6, k + 4)
+  }
+  ground += P_(T.dark, `M-20 ${f1(yh + 16 * u)} H${W + 20} V${f1(yh + 34 * u)} H-20Z`, ' opacity=".3"')
+  {
+    // 4. kat (en önde): serinin RENKLİ ağaçları — düz duvar değil: öbek öbek,
+    // boylar ve dip hizaları değişken, öbekler arasında arkadaki silik katlar
+    // görünür; dipleri çalı ve eğreltiyle kırılır (keskin taban çizgisi olmasın)
+    let gg = '', bush = '', inGroup = 0, gs = 2 + Math.floor(r() * 3)
+    for (let x = -30 - r() * 40; x < W + 40; ) {
+      const n0 = TREES[Math.floor(r() * TREES.length)], hgt = (58 + r() * 46) * u * (r() < 0.18 ? 1.3 : 1), sc = hgt / partH(n0)
+      const by = yh + (20 + r() * 14) * u, w = partW(n0) * sc
+      const onPath = nearPath(x, by, w * 0.32)                       // yolun ormana girdiği yer açık kalır
+      if (!onPath) gg += use(n0, Math.floor(r() * 3), x, by, sc, r() < 0.5)
+      if (!onPath && r() < 0.6) {
+        const bn = r() < 0.5 ? 'cali-04' : r() < 0.5 ? 'cali-02' : 'egrelti'
+        bush += use(bn, Math.floor(r() * 3), x + (r() - 0.5) * w * 0.6, by + (2 + r() * 5) * u, (bn === 'egrelti' ? 0.32 : 0.2) * u * (0.8 + r() * 0.5), r() < 0.5)
+      }
+      if (++inGroup >= gs) { inGroup = 0; gs = 2 + Math.floor(r() * 3); x += w * (0.9 + r() * 1.1) }
+      else x += w * (0.38 + r() * 0.22)
+    }
+    ground += gg + bush
+  }
   for (let i = 0; i < 9; i++) {
     const t = (i + 0.5) / 9, y = yh + 26 * u + t * t * (secH - yh), th = (14 + 40 * t) * u, a = r() * 6
     let top = `M-20 ${f1(y)}`, bot = ''
@@ -710,40 +700,49 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
     objs.push({ y: wfY, svg: `<g class="fm-t" data-k="falls" style="transform-origin:${f1(wfx)}px ${f1(wfY)}px">${inner}</g>` })
     taken.push({ x: wfx, y: wfY, rad: hw0 * 0.9, top: wfY - ht0 })
     boxes.push([wfx - hw0, wfY - ht0, wfx + hw0, wfY + 8 * u])
+    // kayalığın arkasında serinin ağaçları: şelale ormanın içinden çıkıyormuş gibi
+    tree(wfx + sd * hw0 * 0.55, wfY - ht0 * 0.42, ht0 * 1.55, 'agac-06', 2, sd > 0, 'fm-sw', false)
+    tree(wfx - sd * hw0 * 0.5, wfY - ht0 * 0.5, ht0 * 1.3, 'agac-02', 1, sd < 0, 'fm-sw', false)
+    tree(wfx + sd * hw0 * 0.05, wfY - ht0 * 0.62, ht0 * 1.35, 'agac-08', 0, false, 'fm-sw', false)
     const bp = place(wfx - sd * (hw0 + 30 * u), wfY - 4 * u, 30 * u, 90 * u)
     if (bp) animal('bear', bp.x, bp.y)
   }
 
-  // ---- Karşı yan, üstte: ağaç ev 1 (merdivensiz) + tavşan + mantarlar; gece kovukta baykuş ----
-  const house = (tx: number, ty: number, n0: string, ladder: boolean, rope: boolean) => {
-    const s0 = d(ty) * (narrow ? 0.78 : 1), hgt = 330 * s0, ts = hgt / partH(n0), w = partW(n0) * ts
-    const at = place(tx, ty, w * (narrow ? 0.28 : 0.42), hgt * (narrow ? 0.5 : 0.85), 1.4) ?? (narrow ? { x: tx, y: ty } : null)
-    if (!at) return null
-    const flip = at.x > W / 2
-    const hy = -hgt * 0.42, hs = (hgt / 330) * 1.05
-    const lx = at.x + (flip ? -1 : 1) * 62 * hs, lb = at.y + hy - 44 * hs     // fener: platform ucundan asılı
-    const lamp = `<g class="fm-t" data-k="lantern" style="transform-origin:${f1(lx)}px ${f1(lb - 42 * hs)}px">${use('fener', 0, lx, lb, 0.42 * hs)}${glow(lx, lb - 18 * hs, 40 * hs)}</g>`
-    let inner = use(n0, 0, at.x, at.y, ts, flip)
-    if (spring) inner += blossoms(at.x, at.y, w, hgt)
-    inner += `<g transform="translate(${f1(at.x + (flip ? 1 : -1) * 6 * s0)} ${f1(at.y + hy)}) scale(${(flip ? -hs : hs).toFixed(3)} ${hs.toFixed(3)})">${treeHouseSvg(T, ladder ? -hy / hs - 4 : 0)}</g>`
-    if (ladder) inner += lamp
-    objs.push({ y: at.y, svg: tap('treehouse', at.x, at.y, at.y - hgt, w, inner, 'fm-sw2') })
-    taken.push({ x: at.x, y: at.y, rad: w * 0.42, top: at.y - hgt })
-    boxes.push([at.x - 80 * s0, at.y - hgt, at.x + 80 * s0, at.y + 6])
-    if (rope) {
-      // asma köprü: platformdan dış kenara (derenin üstünden)
-      const px = at.x + (flip ? 1 : -1) * 64 * hs, py = at.y + hy + 4 * hs
-      const ex0 = flip ? W + 20 : -20
-      if (Math.abs(ex0 - px) > 40 * u) objs.push({ y: at.y - 0.5, svg: ropeBridgeSvg(T, px, py, ex0, py - 10 * hs, hs) })
-    }
-    return { x: at.x, y: at.y, s0, hgt, flip, w }
+  // ---- Ağaç evler ve kulübe: çizim sohbetinden gelen parçalar (agac-ev-1, agac-ev-2, kulube) ----
+  // Ağacıyla birlikte tek parça; yalnız taç (fa-tac) ve asılı fener (fa-fener) sallanır (CSS).
+  // Renk: yapraklar mevsimle (leafColor), gece her şey nightOf; camlar gece sarı yanar.
+  const hKey = season + (night ? 'n' : 'd')
+  const hCol = (c: string) => {
+    if (c === '#c6e8ea' && night) return '#fec031'
+    const c2 = leafColor(c, season, 0)
+    return night ? nightOf(c2) : c2
   }
-  const h1 = house(ox(narrow ? 0.12 : 0.2), cy[1] + (cy[2] - cy[1]) * 0.55, 'agac-04', false, false)
+  const house = (tx: number, ty: number, part: 'agac-ev-1' | 'agac-ev-2', rope: boolean) => {
+    const A = FA[part]
+    const s0 = d(ty) * (narrow ? 0.78 : 1), hgt = (part === 'agac-ev-2' ? 500 : 430) * s0, ks = hgt / A.h, w = A.w * ks
+    const at = place(tx, ty, w * (narrow ? 0.26 : 0.36), hgt * (narrow ? 0.5 : 0.85), 1.4) ?? (narrow ? { x: tx, y: ty } : null)
+    if (!at) return null
+    const flip = at.x > W / 2                                   // sundurma/merdiven yanı kenara bakar
+    const P = (px: number, py: number) => ({ x: at.x + (flip ? -1 : 1) * (px - A.ax) * ks, y: at.y + (py - A.ay) * ks })
+    let inner = faSvg(part, at.x, at.y, ks, flip, hCol, hKey)
+    if (part === 'agac-ev-2') { const f = P(120, 528); inner += glow(f.x, f.y, 40 * s0) }
+    objs.push({ y: at.y, svg: tap('treehouse', at.x, at.y, at.y - hgt, w, inner) })
+    taken.push({ x: at.x, y: at.y, rad: w * 0.4, top: at.y - hgt })
+    boxes.push([at.x - w * 0.32, at.y - hgt, at.x + w * 0.32, at.y + 6])
+    if (rope) {
+      // asma köprü: platformun sundurma ucundan dış kenara (derenin üstünden)
+      const p = P(80, 568), ex0 = flip ? W + 20 : -20
+      if (Math.abs(ex0 - p.x) > 40 * u) objs.push({ y: at.y - 0.5, svg: ropeBridgeSvg(T, p.x, p.y, ex0, p.y - 10 * s0, s0) })
+    }
+    return { x: at.x, y: at.y, s0, hgt, flip, w, ks, P }
+  }
+  // Karşı yan, üstte: ağaç ev 1 (merdivensiz) + tavşan + mantarlar; gece kovukta baykuş
+  const h1 = house(ox(narrow ? 0.12 : 0.2), cy[1] + (cy[2] - cy[1]) * 0.55, 'agac-ev-1', false)
   if (h1) {
     if (night) {
-      const owX = h1.x + (h1.flip ? 1 : -1) * 4 * h1.s0, owY = h1.y - h1.hgt * 0.17
-      const os = aS(h1.y), A = FA.baykus
-      objs.push({ y: h1.y + 0.4, svg: tap('owl', owX, owY, owY - A.h * os, A.w * os, faSvg('baykus', owX, owY - (A.h - A.ay) * os, os, false, aCol, aKey), 'fm-an') })
+      // baykuş evin kovuğunda: çapası kovuğun ortası, kovuk parçadakinin 0,9 katı; kendi kovuğu gizli
+      const o = h1.P(215, 530), os = h1.ks * 0.9, A = FA.baykus
+      objs.push({ y: h1.y + 0.4, svg: tap('owl', o.x, o.y, o.y - A.ay * os, A.w * os, `<g class="fm-owl-in">${faSvg('baykus', o.x, o.y, os, false, aCol, aKey)}</g>`, 'fm-an') })
     }
     const inw = h1.x < W / 2 ? 1 : -1
     const rp = place(h1.x + inw * (h1.w * 0.45 + 24 * u), h1.y + 10 * u, 18 * u, 46 * u)
@@ -759,24 +758,24 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
   {
     const ty = cy[3] + (cy[4] - cy[3]) * 0.5
     const s0 = d(ty) * (narrow ? 0.85 : 1.25)
-    const cab = place(ox(narrow ? 0.13 : 0.19), ty, 96 * s0, 140 * s0, 1.4) ?? (narrow ? { x: ox(0.12), y: ty } : null)
+    const K = FA.kulube, ks = s0 * 0.6                          // kulübe ~230·s0 eninde
+    const cab = place(ox(narrow ? 0.13 : 0.19), ty, 112 * s0, 190 * s0, 1.4) ?? (narrow ? { x: ox(0.12), y: ty } : null)
     if (cab) {
-      const chX = cab.x + 45 * s0, chY = cab.y - 134 * s0
+      const chX = cab.x + (279 - K.ax) * ks, chY = cab.y - (K.ay - 8.5) * ks   // baca ağzının ortası
       let smoke = ''
       for (let i = 0; i < 3; i++) smoke += `<circle class="fm-puff" cx="${f1(chX)}" cy="${f1(chY)}" r="${f1(14 * s0)}" fill="url(#fmSmoke)" style="animation-delay:-${(i * 1.5).toFixed(1)}s"/>`
-      const inner = `<g transform="translate(${f1(cab.x)} ${f1(cab.y)}) scale(${s0.toFixed(3)})">${cabinSvg(T)}</g>`
-        + (winter ? P_('#ffffff', `M${f1(cab.x - 92 * s0)} ${f1(cab.y - 62 * s0)} L${f1(cab.x)} ${f1(cab.y - 123 * s0)} L${f1(cab.x + 92 * s0)} ${f1(cab.y - 62 * s0)} L${f1(cab.x + 80 * s0)} ${f1(cab.y - 66 * s0)} L${f1(cab.x)} ${f1(cab.y - 112 * s0)} L${f1(cab.x - 80 * s0)} ${f1(cab.y - 66 * s0)}Z`) : '')
-        + glow(cab.x, cab.y - 40 * s0, 120 * s0, '', 0.6)
+      const inner = faSvg('kulube', cab.x, cab.y, ks, false, hCol, hKey)
+        + glow(cab.x, cab.y - 40 * s0, 120 * s0, '', 0.6) + glow(cab.x + (278 - K.ax) * ks, cab.y - (K.ay - 224) * ks, 30 * s0)
       // kulübenin arkasında serinin bir ağacı
       const sdir = cab.x > W / 2 ? 1 : -1
-      tree(cab.x + sdir * 70 * s0, cab.y - 26 * s0, 300 * d(cab.y), 'agac-07', 2, sdir < 0, 'fm-sw', false)
+      tree(cab.x + sdir * 92 * s0, cab.y - 30 * s0, 300 * d(cab.y), 'agac-07', 2, sdir < 0, 'fm-sw', false)
       objs.push({ y: cab.y, svg: `<g class="fm-smoke">${smoke}</g>` })
-      objs.push({ y: cab.y + 0.1, svg: tap('cabin', cab.x, cab.y, cab.y - 130 * s0, 180 * s0, inner) })
-      taken.push({ x: cab.x, y: cab.y, rad: 95 * s0, top: cab.y - 140 * s0 })
-      boxes.push([cab.x - 95 * s0, cab.y - 140 * s0, cab.x + 95 * s0, cab.y + 6])
+      objs.push({ y: cab.y + 0.1, svg: tap('cabin', cab.x, cab.y, cab.y - K.ay * ks, K.w * ks, inner) })
+      taken.push({ x: cab.x, y: cab.y, rad: 112 * s0, top: cab.y - K.ay * ks })
+      boxes.push([cab.x - 112 * s0, cab.y - K.ay * ks, cab.x + 112 * s0, cab.y + 6])
       // ateş: kulübenin yola bakan yanında; tilki öbür önde
       const fs = s0 * 0.8
-      const fp = place(cab.x - sdir * 130 * s0, cab.y + 18 * s0, 30 * fs, 60 * fs)
+      const fp = place(cab.x - sdir * 150 * s0, cab.y + 18 * s0, 30 * fs, 60 * fs)
       if (fp) {
         const inner2 = glow(fp.x, fp.y - 20 * fs, 110 * fs) + `<g transform="translate(${f1(fp.x)} ${f1(fp.y)}) scale(${fs.toFixed(3)})">${fireSvg(T)}</g>`
         objs.push({ y: fp.y, svg: tap('fire', fp.x, fp.y, fp.y - 60 * fs, 60 * fs, inner2) })
@@ -795,8 +794,8 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
     }
   }
 
-  // ---- Şelale yanı, ortada: merdivenli ağaç ev 2 + fener + asma köprü ----
-  house(ex(narrow ? 0.2 : 0.27), cy[3] + (cy[4] - cy[3]) * 0.35, 'agac-02', true, true)
+  // ---- Şelale yanı, ortada: kuleli ağaç ev 2 (merdiven, asılı fener) + asma köprü ----
+  house(ex(narrow ? 0.2 : 0.27), cy[3] + (cy[4] - cy[3]) * 0.35, 'agac-ev-2', true)
 
   // ---- Karşı yan, dere çıkışında su içen geyik; altında kütük üstünde sincap ----
   {
@@ -844,6 +843,65 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
       tree(mh.x - inw * 40 * s0, mh.y - 30 * s0, 330 * d(mh.y), 'agac-06', 0, inw > 0, 'fm-sw', false)
       taken.push({ x: mh.x, y: mh.y, rad: 80 * s0, top: mh.y - 150 * s0 })
     }
+  }
+
+  // ---- Çayır öbekleri: ünite sayfası sahnesindeki gibi elle kurulmuş küçük
+  // topluluklar (iri bir ağaç + yanında küçüğü + dibinde çalı, eğrelti, mantar,
+  // çiçek). Rastgele serpme değil: her ünitenin karşı yanındaki açık çayıra, ufuk
+  // ile ilk ünite arasına ve bölüm sonuna birer öbek; sıra ve tür sabit. Yol,
+  // üniteler ve dere açık kalır (place() korur). Kışın çiçek/mantar yok, kar var.
+  {
+    const MT = ['agac-01', 'agac-05', 'agac-09', 'agac-03', 'agac-08', 'agac-02']
+    const KIND = ['A', 'B', 'C', 'B', 'A', 'C', 'A', 'B', 'C', 'A', 'B', 'C']
+    const anchors: (Pt & { sm?: boolean })[] = []
+    const ytop = (cy[0] + yh) / 2 + 20 * u
+    anchors.push({ x: W * 0.3, y: ytop }, { x: W * 0.7, y: ytop + 14 * u })
+    clearings.forEach((c, jj) => {
+      // ünitenin (etiketiyle birlikte) iki yanındaki açık çayırdan geniş olanı
+      const left = c.x <= W / 2, lw = 150 * Math.min(1, u + 0.1)
+      const lo = left ? c.x - c.w * 0.7 : c.x - c.w / 2 - lw, hi = left ? c.x + c.w / 2 + lw : c.x + c.w * 0.7
+      const sp: [number, number][] = [[W * 0.12, lo - 14 * u], [hi + 14 * u, W * 0.88]]
+      const [a0, a1] = sp[0][1] - sp[0][0] > sp[1][1] - sp[1][0] ? sp[0] : sp[1]
+      if (a1 - a0 > (narrow ? 44 : 110) * u) anchors.push({ x: (a0 + a1) / 2, y: c.y + (jj < 7 ? (cy[jj + 1] - c.y) * 0.2 : 30 * u), sm: a1 - a0 < 150 * u })
+    })
+    const yb = (cy[7] + secH) / 2
+    anchors.push({ x: W * 0.28, y: yb }, { x: W * 0.72, y: yb + 20 * u })
+    let n = 0
+    anchors.forEach((a, ai) => {
+      const kind = a.sm ? 'B' : KIND[ai % KIND.length], s0 = d(a.y) * (narrow ? 0.8 : 1)
+      const big = kind === 'A' ? 250 : kind === 'C' ? 205 : 0
+      const at = place(a.x, a.y, (big ? 62 : 46) * s0, (big || 70) * s0, 0.7)
+      if (!at) return
+      const inw = at.x < W / 2 ? 1 : -1                          // yola doğru yön
+      const tn = (q: number) => MT[(n + q) % MT.length], v = n % 3
+      if (kind === 'A') {
+        tree(at.x - inw * 58 * s0, at.y - 14 * s0, 175 * s0, tn(1), (v + 1) % 3, inw < 0, 'fm-sw', false)
+        tree(at.x, at.y, 250 * s0, tn(0), v, inw > 0, 'fm-sw')
+        small('cali-02', at.x + inw * 52 * s0, at.y + 6 * s0, 0.36 * s0, v)
+        small('egrelti', at.x - inw * 34 * s0, at.y + 10 * s0, 0.42 * s0, v)
+        if (!winter) {
+          small('mantar-03', at.x + inw * 22 * s0, at.y + 12 * s0, 0.36 * s0, 0, 'mushroom')
+          small(autumn ? 'cicekler-01' : 'cicekler-03', at.x + inw * 84 * s0, at.y + 16 * s0, 0.36 * s0, 0, 'flower')
+        }
+      } else if (kind === 'C') {
+        tree(at.x - 40 * s0, at.y - 6 * s0, 205 * s0, tn(2), v, false, 'fm-sw')
+        tree(at.x + 42 * s0, at.y + 4 * s0, 180 * s0, tn(3), (v + 2) % 3, true, 'fm-sw', false)
+        small('ot', at.x + inw * 82 * s0, at.y + 12 * s0, 0.4 * s0, v)
+        small('cali-01', at.x - inw * 78 * s0, at.y + 10 * s0, 0.3 * s0, v)
+        if (!winter) small(spring ? 'cicekler-05' : 'cicekler-02', at.x, at.y + 18 * s0, 0.34 * s0, 0, 'flower')
+      } else {
+        small('cali-04', at.x, at.y, 0.34 * s0, v)
+        small('cali-01', at.x + inw * 44 * s0, at.y + 8 * s0, 0.32 * s0, (v + 1) % 3)
+        small('egrelti', at.x - inw * 40 * s0, at.y + 6 * s0, 0.4 * s0, v)
+        if (!winter) {
+          small('mantar-01', at.x + inw * 12 * s0, at.y + 16 * s0, 0.3 * s0, 0, 'mushroom')
+          small('mantar-03', at.x + inw * 30 * s0, at.y + 18 * s0, 0.24 * s0, 0, 'mushroom')
+          small('cicekler-01', at.x - inw * 70 * s0, at.y + 16 * s0, 0.34 * s0, 0, 'flower')
+        }
+        taken.push({ x: at.x, y: at.y, rad: 60 * s0, top: at.y - 60 * s0 })
+      }
+      n++
+    })
   }
 
   // ---- Çerçeve: iki yanda yukarıdan aşağı iri seri ağaçları ----
@@ -900,8 +958,8 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
   for (let i = 0; i < Math.round(W * (secH - yh) / 30000); i++) {
     const y = yh + 40 * u + r() * (secH - yh - 40 * u), s0 = d(y), x = r() * W
     if (!free(x, y, 14 * s0, 16 * s0)) continue
-    const n0 = r() < 0.4 ? 'ot' : r() < 0.5 ? 'egrelti' : 'cali-03'
-    small(n0, x, y, 0.4 * s0, Math.floor(r() * 3))
+    const n0 = winter ? 'cali-01' : r() < 0.4 ? 'ot' : r() < 0.5 ? 'egrelti' : 'cali-03'   // kışın karda koyu leke olmasın
+    small(n0, x, y, (winter ? 0.2 : 0.4) * s0, Math.floor(r() * 3))
   }
   // ateşböcekleri (gece, kış hariç; yerinde süzülür)
   let flies = ''
@@ -1074,7 +1132,7 @@ export function ForestMap({ L, name }: { L: MapLayout; name: (k: number) => stri
   const night = !!s?.night
   const weather = s?.weather ?? ''
   const T = useMemo(() => themeOf(season, night), [season, night])
-  const defs = useMemo(() => partDefs(season, night, night ? nightOf(T.fg) : T.fg), [season, night, T])
+  const defs = useMemo(() => partDefs(season, night, night ? nightOf(T.fg) : T.fg, T), [season, night, T])
   const { yh } = L
   return (
     <div className="fm" style={{ width: L.W, height: L.sections * L.secH } as CSSProperties} aria-hidden="true">
@@ -1140,5 +1198,13 @@ const FM_CSS = `
 .fm-ff{animation:fmFF 7s ease-in-out infinite}
 @keyframes fmPad{0%,100%{transform:translateY(0)}50%{transform:translateY(1.5px)}}
 .fm-pad{animation:fmPad 3s ease-in-out infinite}
+/* ağaç evlerin tacı ve asılı fener (dönme noktaları parçanın açıklamasından) */
+.fa-agac-ev-1 .fa-tac{transform-box:fill-box;transform-origin:49.7% 73.7%;animation:fmSway 7s ease-in-out infinite alternate}
+.fa-agac-ev-2 .fa-tac{transform-box:fill-box;transform-origin:49.4% 87.6%;animation:fmSway 7s ease-in-out -3s infinite alternate}
+@keyframes faLamp{from{transform:rotate(-6deg)}to{transform:rotate(6deg)}}
+.fa-agac-ev-2 .fa-fener{transform-box:fill-box;transform-origin:50% 1.2%;animation:faLamp 3.4s ease-in-out infinite alternate}
+/* yapılardaki kar yalnız kışın; baykuş ağaç evin kovuğundayken kendi kovuğu gizli */
+.fa-kar{display:none}.kis .fa-kar{display:inline}
+.fm-owl-in .fa-kovuk,.fm-owl-in .fa-kovuk-dudak{display:none}
 @media (prefers-reduced-motion: reduce){.fm *{animation:none!important}}
 `
