@@ -172,7 +172,9 @@ function build(): Built {
   return { rays, farRocks, farFish, midRocks, tubes, fans, brains, branch, midFish, grass, stars, pebbles, kelpL, kelpR, cornerL, cornerR, fgCoral }
 }
 
-export function OceanScene({ season, time, cls = 'kf-bg' }: { season: FSeason; time: FTime; cls?: string }) {
+// calm: kart ekranları için durgun hâl — hiçbir şey kıpırdamaz (buzlu cam kutuların arkasında yavaşlama olmasın;
+// Hatice 18 Ara: "donma, yavaşlama istemiyorum"); mevsim ve gece renkleri aynen
+export function OceanScene({ season, time, cls = 'kf-bg', calm = false }: { season: FSeason; time: FTime; cls?: string; calm?: boolean }) {
   const B = useMemo(build, [])
   const vars = Object.fromEntries(Object.entries(palette(season, time)).map(([k, v]) => ['--' + k, v])) as CSSProperties
   const night = time === 'gece'
@@ -182,7 +184,7 @@ export function OceanScene({ season, time, cls = 'kf-bg' }: { season: FSeason; t
   // Derinlik: tablet eğilince / fare oynayınca katmanlar farklı hızda kayar
   const layers = useRef<(SVGSVGElement | null)[]>([])
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (calm || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     let tx = 0, ty = 0, cx = 0, cy = 0, raf = 0
     const onTilt = (e: DeviceOrientationEvent) => {
       if (e.gamma == null || e.beta == null) return
@@ -203,13 +205,14 @@ export function OceanScene({ season, time, cls = 'kf-bg' }: { season: FSeason; t
     }
     raf = requestAnimationFrame(tick)
     return () => { cancelAnimationFrame(raf); removeEventListener('deviceorientation', onTilt); removeEventListener('pointermove', onMove) }
-  }, [])
+  }, [calm])
 
   // Uçuşanlar: gündüz yükselen kabarcıklar, gece parlayan plankton
   const cv = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = cv.current; if (!c) return
     const ctx = c.getContext('2d'); if (!ctx) return
+    if (calm) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     let W = 0, H = 0, raf = 0
     const dpr = Math.min(2, devicePixelRatio || 1)
@@ -245,13 +248,13 @@ export function OceanScene({ season, time, cls = 'kf-bg' }: { season: FSeason; t
     }
     raf = requestAnimationFrame(draw)
     return () => { cancelAnimationFrame(raf); removeEventListener('resize', size) }
-  }, [night])
+  }, [night, calm])
 
   const L = (i: number) => (el: SVGSVGElement | null) => { layers.current[i] = el }
   const gr = grain()
   const houseY = RMID(1195)
   return (
-    <div className={cls + ' os'} style={vars} aria-hidden="true">
+    <div className={cls + ' os' + (calm ? ' os-calm' : '')} style={vars} aria-hidden="true">
       <style>{OS_CSS}</style>
       {/* 0 · SU, YÜZEY IŞIĞI, IŞIK HUZMELERİ */}
       <svg className="os-l" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" ref={L(0)}>
@@ -355,6 +358,7 @@ export function OceanScene({ season, time, cls = 'kf-bg' }: { season: FSeason; t
 
 const OS_CSS = `
 .os{overflow:hidden;background:var(--mid)}
+.os-calm *{animation:none!important}
 .os>canvas,.os>.os-grain{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .os>.os-l{position:absolute;left:-44px;top:-24px;width:calc(100% + 88px);height:calc(100% + 48px);display:block;will-change:transform}
 .os>.os-grain{opacity:.045;background-size:160px 160px}
