@@ -2265,6 +2265,7 @@ const KS_CSS = `
 .p-s b{color:#5d6782;background:#dff0d8}.p-v b{color:#8b5e24;background:#fff0be}.p-o b{color:#476681;background:#dcecf4}.p-q b{color:#7463a8;background:#ece6fa}
 .ks-exs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px 22px;margin-top:16px}
 .ks-exs.qa{grid-template-columns:1fr}
+.ks-exbr{grid-column:1/-1;height:0}
 .ks-ex{display:flex;align-items:flex-start;gap:8px}
 .ks-ex>div{min-width:0}
 .ks-ex .en{font:500 19px/1.3 'Fredoka',sans-serif;color:#26304a}
@@ -2631,7 +2632,8 @@ const okText = (wrongFirst: boolean) => (wrongFirst ? 'Düzelttin! Doğru cümle
 // [[…]] → Türkçe satırları 🔊'lü örnekler; "→ …" satırı bir önceki örneğin
 // cevabı; **İpucu:** / **Dikkat!** kutuları), NOTE (Aferin slaydı), SORU
 // (bir önceki slaydın mini sorusu: "soru:doğru/yanlış/yanlış").
-type GLine = { k: 'ex'; en: string; tr: string; ans: string[] } | { k: 'p'; text: string } | { k: 'img'; src: string }
+// 'br': iki örnek grubu arasındaki "---" → sonraki grup yeni satırdan başlar (19 Aralık)
+type GLine = { k: 'ex'; en: string; tr: string; ans: string[] } | { k: 'p'; text: string } | { k: 'img'; src: string } | { k: 'br' }
 interface GBox { warn: boolean; lines: string[] }
 interface GSlide { kind: 'head' | 'rule' | 'note'; title: string; sub: string; rows: [string, string][]; lines: GLine[]; boxes: GBox[]; qs: KChoice[]; today: string }
 const stripMk = (t: string) => t.replace(/\*\*|~~/g, '').trim()
@@ -2655,8 +2657,10 @@ function parseGrammarSlides(slots: KGrammarSlot[]): GSlide[] {
       const s: GSlide = { kind: type === 'NOTE' ? 'note' : 'rule', title: '', sub: '', rows: [], lines: [], boxes: [], qs: [], today: '' }
       let first = true
       let warn: GBox | null = null
+      let brk = false   // "---" görüldü; sıradaki örnek yeni satırdan başlasın
       for (const l of lines) {
-        if (!l || /^-{3,}$/.test(l)) { continue }
+        if (!l) continue
+        if (/^-{3,}$/.test(l)) { if (s.lines.some(x => x.k === 'ex')) brk = true; continue }
         const tm = l.match(/^\*\*([^*]+)\*\*$/)
         if (first && tm) { s.title = stripMk(tm[1]); first = false; continue }
         first = false
@@ -2677,6 +2681,7 @@ function parseGrammarSlides(slots: KGrammarSlot[]): GSlide[] {
           if (prev && prev.k === 'ex') { prev.ans.push(l.replace(/^→\s*/, '')); continue }
         }
         if (l.includes('[[')) {
+          if (brk) { s.lines.push({ k: 'br' }); brk = false }
           const ar = l.indexOf('→', l.lastIndexOf(']]'))
           s.lines.push(ar > 0 ? { k: 'ex', en: l.slice(0, ar).trim(), tr: l.slice(ar + 1).trim(), ans: [] } : { k: 'ex', en: l, tr: '', ans: [] })
           continue
@@ -2758,7 +2763,7 @@ function KidsGrammar({ topic, m, step, onBack, onDone }: { topic: KidsTopic; m: 
         <RulePieces rows={g.rows} />
         {g.lines.some(l => l.k === 'ex') && (
           <div className={'ks-exs' + (g.lines.some(l => l.k === 'ex' && l.ans.length > 0) ? ' qa' : '')}>
-            {g.lines.filter(l => l.k === 'ex').map((l, i) => l.k === 'ex' && (
+            {g.lines.filter(l => l.k === 'ex' || l.k === 'br').map((l, i) => l.k === 'br' ? <div key={i} className="ks-exbr" aria-hidden="true" /> : l.k === 'ex' && (
               <div key={i} className="ks-ex">
                 <div>
                   <div className="en"><SayText text={l.en} /></div>
