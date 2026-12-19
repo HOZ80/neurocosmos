@@ -110,12 +110,11 @@ export function SceneProvider({ ocean, weatherCell, children }: { ocean: boolean
   const dl = useDaylight()
   const season = seasonByDate(new Date())
   const weather = normWeather(weatherCell)
-  const f = (s: Season, t: 'gunduz' | 'gece') => `/kids/orman-${s}-${t}.webp`
-  const dayForest = useFirstImage([f(season, 'gunduz'), f('yaz', 'gunduz'), '/kids/map-forest.webp'])
-  const nightForest = useFirstImage([f(season, 'gece')])
-  const nightOcean = useFirstImage([OCEAN_NIGHT])
-  const day = ocean ? OCEAN_DAY : (dayForest ?? f('yaz', 'gunduz'))
-  const nightReal = ocean ? nightOcean : nightForest
+  // 19 Aralık: eski orman resimleri (orman-*.webp, map-forest) silindi; orman
+  // ekranları vektör sahnelerle çiziliyor, resim yalnız okyanusta
+  const nightOcean = useFirstImage(ocean ? [OCEAN_NIGHT] : [])
+  const day = ocean ? OCEAN_DAY : ''
+  const nightReal = ocean ? nightOcean : null
   const scene: Scene = {
     ocean, season, weather, ...dl,
     day, nightImg: nightReal ?? day, nightTint: !nightReal,

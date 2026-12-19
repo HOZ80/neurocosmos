@@ -130,7 +130,6 @@ export function kidsColor(name: string | undefined, index: number): KColor {
 
 // Ad uzantısızsa .webp; uzantılıysa (ör. cat-line.svg) olduğu gibi
 const IMG = (n: string) => (/^(https?:|\/)/.test(n) ? n : n.includes('.') ? `/kids/${n}` : `/kids/${n}.webp`)
-const MAP_IMG = '/kids/map-forest.webp'
 const OCEAN_IMG = '/kids/map-ocean.webp'
 
 // ── Çocuğa göre tema ─────────────────────────────────────────────────────────
@@ -1117,7 +1116,7 @@ function useViewport(): { w: number; h: number } {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ORMAN GÖRÜNÜMÜ (1 Aralık): yerleşim ve görünüm Figma Make orman tasarımından,
-// çalışma şekli bizim. Zemin resmi public/kids/map-forest.webp (1274×2576,
+// çalışma şekli bizim. Zemin resmi map-forest.webp idi (19 Aralık'ta silindi; bu resimli yerleşim artık yalnız okyanusta; 1274×2576,
 // dikey, yolda 8 kum ovali). Her resim = bir bölüm = 8 ünite; 8'i geçince
 // altına aynı resim aynalanarak eklenir (YER TUTUCU – sonraki bölümün kendi
 // resmi gelecek). Üniteler RESMİN KOORDİNATINA bağlı (ekran yüzdesine değil).
@@ -1137,7 +1136,7 @@ const PER_SECTION = OVALS.length
 const MAP_TOP = 0
 const SECTIONS = ['Orman Girişi', 'Yaşlı Ağaçlar', 'Çiçekli Çayır', 'Gölet', 'Kıyı', 'Okyanus']   // yer tutucu adlar
 const sectionName = (k: number, area: ChildArea = 'child_omur') => {
-  const L = area === 'child_oztug' ? OCEAN_SECTIONS : SECTIONS
+  const L = isOcean(area) ? OCEAN_SECTIONS : SECTIONS
   return L[((k % L.length) + L.length) % L.length]
 }
 // ── Öztuğ: SUALTI (3A, 1 Aralık) ────────────────────────────────────────────
@@ -1153,11 +1152,14 @@ const OCEAN_OVALS: [number, number, number, number][] = [
 ]
 const OCEAN_SECTIONS = ['Sığ Resif', 'Mercan Bahçesi', 'Yosun Ormanı', 'Batık Gemi', 'Derin Mavi']   // yer tutucu adlar (onaylanmadı)
 const AreaCtx = createContext<ChildArea>('child_omur')
-const useOcean = () => useContext(AreaCtx) === 'child_oztug'
+// 19 Aralık: Öztuğ da şimdilik ormanda (Hatice: "okyanus gelene kadar"); Orka
+// Luna'nın yerini alır. Okyanus kodu duruyor: true yapılınca Öztuğ yeniden okyanusta.
+const OKYANUS_ACIK = false
+const isOcean = (a: ChildArea) => OKYANUS_ACIK && a === 'child_oztug'
+const useOcean = () => isOcean(useContext(AreaCtx))
 // Orman renkleri → sualtı renkleri (FOREST_CSS ve KS_CSS için). Doğru/yanlış
 // renkleri (yeşil/turuncu) ve altın sarısı değişmez.
 const OCEAN_SWAP: [string, string][] = [
-  [MAP_IMG, OCEAN_IMG],
   ['#2b5438', '#0b3044'], ['#245e4a', '#07566d'], ['#1d4b3b', '#0b4a5e'], ['#183a3a', '#123c50'], ['#3f9a63', '#238f78'],
   ['rgba(30,81,59,.93)', 'rgba(7,86,109,.93)'], ['rgba(60,80,70,.86)', 'rgba(40,70,90,.86)'], ['#e97855', '#f06f68'],
   ['#c7dcc8', '#b7deda'], ['#dce7d8', '#d8efec'], ['#f4f8f2', '#f2fbfa'], ['#c9dcc0', '#b7deda'], ['#4d6b58', '#3d6577'], ['#4f6352', '#3f6070'],
@@ -1174,10 +1176,90 @@ const OCEAN_SWAP: [string, string][] = [
     'rgba(21,54,39,', 'rgba(35,88,63,', 'rgba(20,60,40,', 'rgba(30,70,50,', 'rgba(62,89,52,', 'rgba(45,66,38,', 'rgba(48,82,51,', 'rgba(49,79,53,',
     'rgba(38,83,57,', 'rgba(78,112,83,', 'rgba(59,112,76,', 'rgba(30,60,40,'].map(a => [a, 'rgba(8,48,70,'] as [string, string]),
 ]
-function themedCss(css: string, ocean: boolean): string {
-  if (!ocean) return css
+// 19 Aralık: arayüz rengi çocuğa göre (Hatice'nin eski pembe temasındaki gibi
+// tatlı tonlar; orman sahnesi aynen). Lacivert + bal takımının yerine Ömür'de
+// pembe → mercan, Öztuğ'da turkuaz → mavi. Bal sarısı arayüzden çıktı. Doğru/bitti
+// yeşili ve kartların kendi renkleri (Grammar moru vb.) değişmez.
+interface ChildInk { line: string; g1: string; g2: string; edge: string; deep: string; soft: string; g1rgb: string; deepRgb: string; glass: [string, string]; trail: string; lbl: string }
+const CHILD_INK: Record<ChildArea, ChildInk> = {
+  child_omur: { line: '#ffcde1', g1: '#ff8ab8', g2: '#ff6f91', edge: '#d4507a', deep: '#c2376f', soft: '#ffe6f0', g1rgb: '255,138,184', deepRgb: '194,55,111',
+    glass: ['rgba(255,238,246,.84)', 'rgba(255,212,231,.64)'], trail: 'rgba(255,214,231,.92)', lbl: '#ffe3ef' },
+  child_oztug: { line: '#c3e8f4', g1: '#3cc6d6', g2: '#3a8fe0', edge: '#2369b0', deep: '#1f6aa8', soft: '#e2f4fb', g1rgb: '60,198,214', deepRgb: '31,106,168',
+    glass: ['rgba(236,250,253,.84)', 'rgba(204,238,248,.64)'], trail: 'rgba(200,236,246,.92)', lbl: '#dff6fb' },
+}
+function childSwap(c: ChildInk): [string, string][] {
+  const grad = `linear-gradient(135deg,${c.g1},${c.g2})`
+  return [
+    // ana düğmeler: düz lacivert → renk geçişli
+    ['background:#2f3b5c;color:#fff;box-shadow:0 4px 0 #161d31', `background:${grad};color:#fff;box-shadow:0 4px 0 ${c.edge}`],
+    ['background:#2f3b5c;box-shadow:0 6px 18px rgba(47,59,92,.45)', `background:${grad};box-shadow:0 6px 18px rgba(${c.deepRgb},.4)`],
+    ['rgba(22,29,49,.4)', `rgba(${c.deepRgb},.35)`],
+    ['#161d31', c.edge],
+    // cam kartlar: hafif renkli cam
+    ['linear-gradient(160deg,rgba(255,255,255,.74),rgba(255,255,255,.52))', `linear-gradient(160deg,${c.glass[0]},${c.glass[1]})`],
+    ['linear-gradient(160deg,rgba(255,255,255,.72),rgba(255,255,255,.5))', `linear-gradient(160deg,${c.glass[0]},${c.glass[1]})`],
+    ['.kf-trail::before{background:rgba(255,255,255,.78)}', `.kf-trail::before{background:${c.trail}}`],
+    // bal sarısı → çocuğun rengi
+    ['background:#edb84a;color:#4a3208', `background:${grad};color:#fff`],
+    ['#ffd75e', c.g1], ['#fec031', c.g2], ['#edb84a', c.g1],
+    ['rgba(254,192,49', `rgba(${c.g1rgb}`], ['rgba(237,184,74', `rgba(${c.g1rgb}`], ['rgba(183,121,31', `rgba(${c.deepRgb}`],
+    ['#b7791f', c.deep], ['#ffe7a6', c.lbl],
+    // kalan lacivertler (yazı/ikon rengi yedekleri, seçili seçenek)
+    ['rgba(47,59,92', `rgba(${c.deepRgb}`], ['#2f3b5c', c.deep], ['#eef1f8', c.soft],
+    // krem/sarımsı zeminler → beyaz (şeker görünümü)
+    ['rgba(255,253,244', 'rgba(255,255,255'], ['rgba(255,255,251', 'rgba(255,255,255'], ['#fffdf7', '#fff'], ['#fffdf4', '#fff'], ['#fffbea', '#fff'], ['#fffaf0', '#fff'],
+  ]
+}
+// Şeker görünümü (Hatice'nin örnekleri, 19 Aralık): kartlar neredeyse dolu beyaz +
+// çocuğun pastel çerçevesi (arkadaki orman yeşili içinden geçmesin), ikon kareleri
+// açık zeminde renkli ikon, biten duraklar da çocuğun renginde (yeşil yalnız
+// alıştırmadaki doğru cevap geri bildiriminde kalır).
+function childLook(c: ChildInk): string {
+  const grad = `linear-gradient(135deg,${c.g1},${c.g2})`
+  const card = `background:rgba(255,255,255,.93);border:2px solid ${c.line};box-shadow:0 10px 26px -8px rgba(${c.deepRgb},.28)`
+  return `
+.kf-unit .kf-lcard,.kf-unit .kf-ucard,.kf-unit .kf-stop.done .kf-lcard{${card}}
+.kf-unit .kf-stop.focus .kf-lcard{border:2px solid ${c.g2};background:linear-gradient(160deg,#fff,${c.soft});box-shadow:0 16px 34px -10px rgba(${c.deepRgb},.35),0 0 0 5px rgba(${c.g1rgb},.22)}
+.kf-licon{color:var(--ic);background:color-mix(in srgb,var(--ic) 15%,#fff);box-shadow:none}
+.kf-unit .kf-stop.done .kf-ltag,.kf-stop.done .kf-ltag{border-color:${c.line};color:${c.deep};background:${c.soft}}
+.kf-unit .kf-tdot{border-color:${c.line};background:#fff}
+.kf-unit .kf-stop.done .kf-tdot,.kf-stop.done .kf-tdot{border-color:#fff;background:${grad};box-shadow:0 4px 12px rgba(${c.deepRgb},.3)}
+.kf-unit .kf-uback,.kf-unit .kf-uprog,.kf-unit .kf-scene{background:rgba(255,255,255,.9);border:2px solid ${c.line}}
+.kf-unit .kf-useg i:not(.on){background:${c.soft}}
+.kf-unit .kf-scene{background:radial-gradient(circle at 50% 64%,${c.soft} 0%,rgba(${c.g1rgb},.16) 45%,transparent 72%),rgba(255,255,255,.9)}
+.kf-unit .kf-scene p.kf-bub{border-color:${c.line}}
+.kf-status.ok{border-color:${c.line};background:${c.soft}}
+.kf-spot.done{border-color:${c.line};box-shadow:0 0 0 2px rgba(${c.g1rgb},.6),0 0 14px rgba(${c.g1rgb},.45)}
+.ks-work{background:rgba(255,255,255,.93);border:2px solid ${c.line}}
+.ks-back,.ks-step{background:rgba(255,255,255,.9);border:2px solid ${c.line}}
+.ks-step .kf-useg i:not(.on):not(.cur){background:${c.soft}}
+.ks-btn.fin{background:${grad};box-shadow:0 4px 0 ${c.edge},0 10px 18px -6px rgba(${c.deepRgb},.35)}
+.kf-unit .kf-tdot,.kf-unit .kf-stop.done .kf-tdot{color:${c.deep};border:3px solid ${c.line};background:#fff;box-shadow:0 4px 12px rgba(${c.deepRgb},.16)}
+.kf-unit .kf-tdot svg{width:24px;height:24px;opacity:.8}
+.kf-unit .kf-stop.done .kf-tdot{background:${c.soft}}
+.kf-unit .kf-stop.focus .kf-tdot{color:#fff;border:3px solid #fff;background:${grad};box-shadow:0 6px 18px rgba(${c.deepRgb},.4)}
+.kf-unit .kf-stop.focus .kf-tdot svg{opacity:1}
+.kf-unit .kf-stop.focus .kf-tdot::before{border-color:${c.g1}}
+.kf-unit .kf-trail::after{background:linear-gradient(180deg,${c.g1},${c.g2});box-shadow:none}
+.kf-lcard{grid-template-columns:1fr auto}
+.kf-lcopy strong{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.kf-pill{padding:3px 9px 2px;border:1px solid;border-radius:8px;font:800 11px/1.3 'Nunito',sans-serif;font-style:normal;letter-spacing:.06em}
+.p-listen{color:#d6336c;background:#ffe3ef;border-color:#ffc9de}.p-grammar{color:#8b4fd8;background:#f1e8ff;border-color:#e0ccff}
+.p-shadowing{color:#e8590c;background:#fff0e3;border-color:#ffd8b8}.p-dictation{color:#2b7bd1;background:#e5f1ff;border-color:#c6defc}
+.p-drill{color:#e0465b;background:#ffe6e9;border-color:#ffc9d0}.p-translate{color:#ad3fc9;background:#fae8ff;border-color:#f0c9fb}
+.kf-chev{padding:0 6px;color:${c.deep};font:600 30px/1 'Nunito',sans-serif;opacity:.55}
+.kf-unit .kf-stop.done .kf-ltag{border-color:${c.line};color:${c.deep};background:${c.soft}}
+.kf-gico{background:${grad};box-shadow:0 4px 0 ${c.edge}}
+.kf-ucard small,.ks-cap small,.ks-intro small,.ks-qcard small{color:${c.deep}}
+.ks{--kc:${c.deep} !important}
+.ks-stars{background:${c.soft};color:${c.deep}}
+`
+}
+const CHILD_SWAP: Record<ChildArea, [string, string][]> = { child_omur: childSwap(CHILD_INK.child_omur), child_oztug: childSwap(CHILD_INK.child_oztug) }
+function themedCss(css: string, area: ChildArea): string {
   let out = css
-  for (const [a, b] of OCEAN_SWAP) out = out.split(a).join(b)
+  for (const [a, b] of CHILD_SWAP[area]) out = out.split(a).join(b)
+  if (isOcean(area)) for (const [a, b] of OCEAN_SWAP) out = out.split(a).join(b)
   return out
 }
 const GROW = [1, 1.12, 1.25]   // maskot kupa kazandıkça büyür (yer tutucu basamaklar; görseller sonra tablodan)
@@ -1359,7 +1441,7 @@ const FOREST_CSS = `
 @media (max-width:520px){.kf-unit .kf-trail::after{left:18px}.kf-unit .kf-stop.focus .kf-lcard{min-height:92px;padding:12px}.kf-unit .kf-stop.focus .kf-ltag{padding:8px 13px 6px;font-size:13px}}
 @media (prefers-reduced-motion: reduce){.kf-unit .kf-stop.focus .kf-tdot::before{animation:none}}
 `
-function ForestStyle() { const ocean = useOcean(); return <style>{themedCss(FOREST_CSS, ocean)}</style> }
+function ForestStyle() { const area = useContext(AreaCtx); return <style>{themedCss(FOREST_CSS, area) + childLook(CHILD_INK[area])}</style> }
 
 function HeartIcon({ on }: { on: boolean }) {
   return <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11Z" fill={on ? '#e97855' : '#d9d4c8'} /></svg>
@@ -1377,7 +1459,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
 }) {
   const happy = happinessOf(counts.total)
   const area = useContext(AreaCtx)
-  const ocean = area === 'child_oztug'
+  const ocean = isOcean(area)
   const ovals = ocean ? OCEAN_OVALS : OVALS
   const IW = ocean ? OCEAN_W : FOREST_W, IH = ocean ? OCEAN_H : FOREST_H
   const vp = useViewport()
@@ -1615,7 +1697,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
       {/* Sağ alt: Yuvam kartı (Figma Make, 1 Aralık) */}
       <button type="button" className="kf-nest" onClick={onNest}>
         <span className="kf-nesti"><TreeHouseIcon size={40} /></span>
-        <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : 'Kedi evine git'}</small></span>
+        <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : area === 'child_oztug' ? "Orka'nın evine git" : 'Kedi evine git'}</small></span>
       </button>
 
       {/* Öğretmen önizlemesi: Luna'nın bütün hâlleri (çocuk görmez) */}
@@ -1647,9 +1729,17 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
 // çıkar); sağda maskot resim kartı, "Bu ünitede", sürpriz kartı. Telefonda
 // sıra: durum balonu → duraklar → resim → kartlar.
 // ═══════════════════════════════════════════════════════════════════════════
-const STOP_COLOR: Record<KCard, string> = { listen: 'blue', grammar: 'violet', shadowing: 'green', dictation: 'gold', drill: 'pink', translate: 'orange' }
 // kart ekranında rozet/ikon rengi: ünite sayfasındaki durak ikonunun rengi (.c-*)
 const CARD_INK: Record<KCard, string> = { listen: '#377a91', grammar: '#7463a8', shadowing: '#3d8065', dictation: '#ac742e', drill: '#b95878', translate: '#aa6848' }
+// Ünite sayfası satırları (19 Aralık, Hatice'nin örneği): Türkçe başlık + İngilizce kart adı hapı
+const ROW: Record<KCard, { t: string; pill: string; sub: string }> = {
+  listen: { t: 'Hikâyeyi İzle', pill: 'SAHNE', sub: 'Hikâyeyi izle ve dinle' },
+  grammar: { t: 'Kuralı Keşfet', pill: 'GRAMMAR', sub: 'Kuralı öğren' },
+  shadowing: { t: 'Tekrar Et', pill: 'SHADOWING', sub: 'Dinle ve tekrar et' },
+  dictation: { t: 'Dinle ve Yaz', pill: 'DICTATION', sub: 'Duyduğunu yaz' },
+  drill: { t: 'Oyna ve Pekiştir', pill: 'DRILL', sub: 'Cümleleri sen kur' },
+  translate: { t: 'İngilizce Yaz', pill: 'ÇEVİRİ', sub: 'Türkçe cümleyi İngilizce yaz' },
+}
 function StopIcon({ k }: { k: KCard }) {
   const p = {
     listen: <path d="M4 17V9a8 8 0 0 1 16 0v8M4 14H2v5h4v-5H4Zm16 0h2v5h-4v-5h2Z" />,
@@ -1717,12 +1807,11 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
             const tag = loading ? 'Hazırlanıyor' : done ? 'Tamamlandı' : focus ? 'Başla' : 'Aç'
             return (
               <div key={k} className={'kf-stop' + (done ? ' done' : focus ? ' focus' : '')}>
-                <span className="kf-tdot" aria-hidden="true">{done ? '✓' : focus ? <i /> : null}</span>
+                <span className="kf-tdot" aria-hidden="true"><StopIcon k={k} /></span>
                 <button type="button" className="kf-lcard" disabled={loading} onClick={() => onStart(k)}
                   aria-label={`${i + 1}. durak: ${s.label}${done ? ', bitti' : focus ? ', sıradaki' : ''}`}>
-                  <span className={'kf-licon c-' + STOP_COLOR[k]}><StopIcon k={k} /></span>
-                  <span className="kf-lcopy"><strong>{i + 1}. {s.label}</strong><small>{s.sub}</small></span>
-                  <span className="kf-ltag">{tag}</span>
+                  <span className="kf-lcopy"><strong>{i + 1}. {ROW[k].t}<em className={'kf-pill p-' + k}>{ROW[k].pill}</em></strong><small>{ROW[k].sub}</small></span>
+                  {loading || done || focus ? <span className="kf-ltag">{tag}</span> : <span className="kf-chev" aria-hidden="true">›</span>}
                 </button>
               </div>
             )
@@ -1759,14 +1848,14 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
 // YUVA (3B, 1 Aralık): Figma Make'teki "Yuvam" – ormanın üstünde çerçeveli
 // ağaç ev odası. 18 Aralık: Ömür'ün odası mantarlı serinin tarzında çizilmiş vektör
 // oda (NestRoom.tsx; mevsim/gece, sallanan fener), arkası kart ekranlarının sahnesi
-// (CardScene); sahne bilgisi yoksa eski resim (nest-forest.webp). Kazanılan
+// (CardScene); eski resim (nest-forest.webp) 19 Aralık'ta silindi. 19 Aralık: Öztuğ da
+// ormanda, odada Luna'nın yerinde Orka. Kazanılan
 // eşyalar odadaki SABİT YERLERE dizilir (1. eşya 1. yere…); kazanılmamış yer
 // boş durur (gri/soluk hâl yok). Eşyaya dokununca İngilizce adı söylenir ve
 // kısa süre 🔊 etiketiyle görünür (ezber/soru yok). Kedi kilimin ortasında,
 // boyu maskot tablosundan. Öztuğ: deniz kabuğu evinin içi resmi gelene kadar
 // sualtı zemini YER TUTUCU.
 // ═══════════════════════════════════════════════════════════════════════════
-const NEST_IMG = '/kids/nest-forest.webp'
 // Odadaki eşya yerleri: [% x (orta), % y (eşyanın oturduğu çizgi), % genişlik]
 const NEST_SLOTS: [number, number, number][] = [
   [42, 34.5, 8], [77, 82, 10], [84, 28.5, 7.5], [23, 82, 10], [58, 34.5, 8],
@@ -1891,6 +1980,7 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
     else if (c === 'sevin') { setLPose(undefined); orkaSqueak(); setLMeow(n => n + 1) }
     else setLPose(c === 'otur' || c === 'on' ? undefined : c)
   }
+  const area = useContext(AreaCtx)
   const ocean = useOcean()
   const scene = useScene()
   const view = useCardView()
@@ -1955,7 +2045,7 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
   )
   // oda (Ömür: ağacın ortasında üst katman; Öztuğ: eskisi gibi sayfada)
   const roomEl = (
-        <div className={'kn-room' + (room ? ' orman kn-in' : '')} style={room ? { aspectRatio: `${rv.w} / ${rv.h}`, left: cam.room.left, top: cam.room.top, width: cam.room.width } : { backgroundImage: `url(${ocean ? OCEAN_IMG : NEST_IMG})`, backgroundPosition: ocean ? 'center 20%' : 'center' }}>
+        <div className={'kn-room' + (room ? ' orman kn-in' : '')} style={room ? { aspectRatio: `${rv.w} / ${rv.h}`, left: cam.room.left, top: cam.room.top, width: cam.room.width } : (ocean ? { backgroundImage: `url(${OCEAN_IMG})`, backgroundPosition: 'center 20%' } : {})}>
           {room && scene && <NestRoom season={scene.season} night={scene.night} />}
           <p className="kn-hint">{hintText}</p>
           {m.rewards.map((r, ri) => {
@@ -1979,7 +2069,7 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
     <div className={'kd kf kn' + (room ? ' orman' : '') + (room && !inside ? ' dis' : '') + (room && inside ? ' ic' : '')}>
       <KidsStyle />
       <ForestStyle />
-      <style>{NEST_CSS}</style>
+      <style>{themedCss(NEST_CSS, area)}</style>
       {room && scene ? (
         <div className="kn-cam" style={{ transformOrigin: `${cam.fx}px ${cam.fy}px`, transform: inside ? `translate(${cam.tx}px, ${cam.ty}px) scale(${cam.z})` : 'none' }}>
           <UnitScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} cls="kf-bg" wide />
@@ -2344,7 +2434,7 @@ const KS_CSS = `
 }
 @media (prefers-reduced-motion: reduce){.ks-mic.on,.ks-orb.on,.ks-player.on .ks-wave i{animation:none}}
 `
-function KsStyle() { const ocean = useOcean(); return <style>{themedCss(KS_CSS, ocean) + BALLOON_CSS}</style> }
+function KsStyle() { const area = useContext(AreaCtx); return <style>{themedCss(KS_CSS, area) + childLook(CHILD_INK[area]) + BALLOON_CSS}</style> }
 
 const KS_SPK = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-1.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14" /></svg>
 const ksMic = (s: number) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
@@ -3414,10 +3504,10 @@ const ROT_CSS = `
 @media (prefers-reduced-motion: reduce){.kd-rot b{animation:none}}
 `
 function RotateHint({ area }: { area: ChildArea }) {
-  const ocean = area === 'child_oztug'
-  const scene = useScene()
+  const ocean = isOcean(area)
+  // 19 Aralık: eski orman resmi kalktı → düz zemin (okyanusta eski resim)
   return (
-    <div className="kd-rot" role="alert" style={{ backgroundImage: `url(${scene?.day ?? (ocean ? OCEAN_IMG : MAP_IMG)})`, color: ocean ? '#123c50' : '#26304a' }}>
+    <div className="kd-rot" role="alert" style={ocean ? { backgroundImage: `url(${OCEAN_IMG})`, color: '#123c50' } : { background: '#eef4ec', color: '#26304a' }}>
       <style>{ROT_CSS}</style>
       <div><b aria-hidden="true"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg></b><h2>Tableti yan çevir</h2><p>Yatay tutunca harita ve dersler daha güzel görünür.</p></div>
     </div>
@@ -3437,7 +3527,7 @@ export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
   }, [])
   return (
     <AreaCtx.Provider value={props.childArea}>
-      <SceneProvider ocean={props.childArea === 'child_oztug'} weatherCell={cell('hava')}>
+      <SceneProvider ocean={isOcean(props.childArea)} weatherCell={cell('hava')}>
         <KidsAreaInner {...props} />
         <RotateHint area={props.childArea} />
       </SceneProvider>
