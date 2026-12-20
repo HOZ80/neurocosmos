@@ -278,21 +278,3 @@ export function useBoxWidth<T extends HTMLElement>(): [number, RefCallback<T>] {
   return [w, ref]
 }
 
-// Öğretmen önizlemesi: maskotun bütün hâllerini denemek için küçük çubuk
-// (yalnızca önizlemede; çocuk hiç görmez). Luna ve orka ortak kullanır.
-export function RigPreviewBar<C extends string>({ on, name, items, active, onCmd, style }: { on: boolean; name: string; items: { k: C; label: string; state?: boolean }[]; active: C; onCmd: (c: C) => void; style?: CSSProperties }) {
-  if (!on) return null
-  return (
-    <div role="group" aria-label={`Öğretmen önizlemesi: ${name} hâlleri`} onClick={e => e.stopPropagation()}
-      style={{ position: 'fixed', zIndex: 40, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 16, border: '2px dashed #e08a2c', background: 'rgba(255,250,236,.94)', boxShadow: '0 8px 18px rgba(30,40,25,.25)', fontFamily: "'Nunito',system-ui,sans-serif", maxWidth: 'calc(100vw - 20px)', ...style }}>
-      <span style={{ fontSize: 12, fontWeight: 800, color: '#8a5a1c' }}>Önizleme · {name}:</span>
-      {items.map(it => {
-        const sel = !!it.state && it.k === active
-        return (
-          <button key={it.k} type="button" onClick={() => onCmd(it.k)} aria-pressed={it.state ? sel : undefined}
-            style={{ border: 0, borderRadius: 10, padding: '6px 10px', fontSize: 13, fontWeight: 800, cursor: 'pointer', background: sel ? '#e08a2c' : '#4f7a3a', color: '#fff' }}>{it.label}</button>
-        )
-      })}
-    </div>
-  )
-}

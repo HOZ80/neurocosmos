@@ -9,6 +9,9 @@
 //     onay       – öğretmen onayı: onay kutusu işaretli (TRUE / evet / 1 / doğru)
 //                  ya da eski "tamam" = konu anlaşıldı; boş ya da başka = bekliyor
 //     kitap_kodu – şimdilik haritada kullanılmıyor (kitap görev değil)
+//     elle_ac    – akışı beklemeden aç (20 Aralık): TRUE / ikisi = iki çocuğa,
+//                  omur / oztug = yalnız o çocuğa; boş = normal akış. O ünite ve
+//                  öncesi haritada görünür, sonrası yine bitirme + onayla gelir.
 // Konu listesini App.tsx hazırlar (buildKidsTopics); bu dosya gösterir,
 // öğrenci etkinliğine sayı yazar ve durakları kids_progress tablosuna kaydeder
 // (kidsStore.ts). Kırmızı hiçbir yerde kullanılmaz; ceza yok, yalnızca ödül.
@@ -25,7 +28,8 @@
 //     yeniden girebilir, yeni üniteye geçemez. Units'te onay işaretlenince
 //     büyük kutlama + kupa, maskot büyür.
 //   • Ana ekrandaki konu haritasında yalnızca geçilen konular + sıradaki
-//     konu görünür; yeni ünite öğretmen onayıyla açılır. Üniteye giriş
+//     konu görünür; yeni ünite öğretmen onayıyla açılır. Öğretmen de aynı
+//     haritayı görür (öğretmen önizlemesi 20 Aralık'ta kalktı); elle_ac ile açabilir. Üniteye giriş
 //     YALNIZCA "Konu haritam"dan; ana ekrandaki kartın düğmesi yok.
 //   • Görseller: Microsoft Fluent Emoji 3D (MIT), public/kids/ klasöründe.
 //     Orka görseli Fluent balinasından boyandı – kendi maskotumuz gelince değişecek.
@@ -52,7 +56,7 @@ import { SceneBalloons } from './app/SceneBalloons'
 import { BALLOON_CSS } from './app/balloonCss'
 import { sceneMode, useTwoPassScene, buildSlides, useSlideScene } from './app/scenePlay'
 import type { KBalloonRow } from './app/sheetParsers'
-import { LunaRig, RigPreviewBar, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
+import { LunaRig, lunaMeow, useBoxWidth, LUNA_RATIO } from './Luna'
 import type { LunaPose } from './Luna'
 import { OrkaRig, orkaSqueak, ORKA_RATIO } from './Orka'
 import type { OrkaPose } from './Orka'
@@ -80,13 +84,13 @@ export interface KidsTopic {
   locked: boolean
   bookCode: string
   approval: 'tamam' | ''   // Units'teki "onay" sütunu (onay kutusu)
+  manualOpen: boolean      // Units'teki "elle_ac" sütunu: bu çocuğa akışı beklemeden açık (20 Aralık)
   grammar: { state: KState; slots: KGrammarSlot[] }
   listen: { state: KState; url: string; segments: KSeg[] }
   dictation: { state: KState; url: string; segments: KSeg[]; namesShow?: string[]; namesAsk?: string[]; gaps?: string[]; fullN?: number }   // gaps/fullN: Units'teki dictation_bosluk / dictation_tam   // names*: Units'teki dictation_goster / dictation_sor
   shadowing: { state: KState; url: string; segments: KSeg[]; clips: string[]; speech?: boolean }   // speech: Units'teki shadowing_konusma (boş = açık)
   drill: { state: KState; items: KDrillItem[]; choices?: KChoice[] }   // choices: Drill tablosundaki secmeli_items (hızlı tur)
   translate: { state: KState; items: KDrillItem[]; distract?: string[] }   // distract: ceviri_sasirtma   // Drill tablosundaki cue_response maddeleri
-  previewTags?: Partial<Record<'grammar' | 'listen' | 'dictation' | 'shadowing' | 'drill' | 'translate', string>>   // yalnızca öğretmen önizlemesinde
 }
 
 export type HintPart = { word: string; kind: 'ok' | 'hint' | 'mask' }
@@ -235,122 +239,24 @@ function unitInfo(t: KidsTopic, done: Set<string>): UInfo {
   else status = t.approval === 'tamam' ? 'complete' : 'waiting'
   return { stops, done: dn, next, focus: next, status, celebrated: done.has(stepKey(t.id, 'kutlama')), gift: done.has(stepKey(t.id, 'hediye')) }
 }
-// ── Öğretmen önizlemesi: altı durak her zaman görünür (30 Kasım) ─────────────
-// Yapıya karar verirken Hatice her durağı görmeli. İçeriği olan ama çocuklara
-// kapalı durak gerçek içeriğiyle, içeriği olmayan durak ÖRNEK içerikle açılır;
-// kartın başlığında etiket görünür. Çocukların ekranı değişmez.
-const SAMPLE_SEGS: KSeg[] = [
-  { start: 0, end: 2.5, text: 'Ömür: I have a cat.', tr: 'Benim bir kedim var.', kw: 'cat', pic: 'cat' },
-  { start: 2.5, end: 5, text: "Öztuğ: I don't have a cat.", tr: 'Benim kedim yok.', kw: "don't have" },
-  { start: 5, end: 7.5, text: 'Ömür: Do you have a dog?', tr: 'Senin köpeğin var mı?', kw: 'dog', pic: 'dog' },
-  { start: 7.5, end: 10, text: "Öztuğ: No, I don't. I have a bee!", tr: 'Hayır, yok. Benim bir arım var!', kw: 'bee' },
-  { start: 10, end: 12.5, text: 'Ömür: Does it have a home?', tr: 'Onun bir evi var mı?', kw: 'home', pic: 'house' },
-  { start: 12.5, end: 15, text: 'Öztuğ: Yes, it does.', tr: 'Evet, var.' },
-]
-const SAMPLE_DICT: KSeg[] = [
-  { start: 0, end: 2, text: 'I have a cat.' },
-  { start: 2, end: 4, text: 'She has a bike.' },
-  { start: 4, end: 6, text: 'They have a ball.' },
-  { start: 6, end: 8, text: "I don't have a dog." },
-  { start: 8, end: 10, text: 'Does he have a cat?' },
-]
-const SAMPLE_LINES: KSeg[] = [
-  { start: 0, end: 2, text: 'I have a cat.' },
-  { start: 2, end: 4, text: "I don't have a dog." },
-  { start: 4, end: 6, text: 'She has a bee.' },
-]
-function withPreviewSamples(t: KidsTopic): KidsTopic {
-  const tags: NonNullable<KidsTopic['previewTags']> = {}
-  const pick = <T extends { state: KState }>(k: keyof NonNullable<KidsTopic['previewTags']>, cur: T, has: boolean, sample: T): T => {
-    if (cur.state === 'ok' || cur.state === 'loading') return cur
-    if (has) { tags[k] = 'Önizleme · çocuklara kapalı'; return { ...cur, state: 'ok' } }
-    tags[k] = 'Örnek içerik · gerçeği henüz yok'
-    return { ...sample, state: 'ok' }
-  }
-  const di = (instruction: string, cue: string, expected: string, model?: string): KDrillItem => ({ topicId: t.id, topicLabel: t.title, instruction, model, cue, expected })
-  const out: KidsTopic = {
-    ...t,
-    grammar: pick('grammar', t.grammar, t.grammar.slots.length > 0, { state: 'ok', slots: [{ slot: 1, label: 'have / has', blocks: [
-      { type: 'HEADER', content: '**~~have / has~~** — sahip olmak' },
-      { type: 'BLOCK', content: '**have mi, has mi?**\n👉 **I · you · we · they** → **have**\n👉 **he · she · it** → **has**\n---\n[[~~I have~~ a cat.]] → Benim bir kedim var.\n[[~~She has~~ a bike.]] → Onun bir bisikleti var.\n---\n**İpucu:** he, she, it gelirse → **has**.' },
-      { type: 'SORU', content: 'She ___ a bike.:has/have' },
-      { type: 'NOTE', content: '**Aferin!**\nArtık [[I have a cat.]] diyebiliyorsun.' },
-    ] }] }),
-    listen: pick('listen', t.listen, !!t.listen.url || t.listen.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_SEGS }),
-    shadowing: pick('shadowing', t.shadowing, t.shadowing.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_LINES, clips: [] }),
-    dictation: pick('dictation', t.dictation, t.dictation.segments.length > 0, { state: 'ok', url: '', segments: SAMPLE_DICT, gaps: ['have', 'has', "don't", 'does'], fullN: 2 }),
-    drill: pick('drill', t.drill, t.drill.items.length > 0 || (t.drill.choices?.length ?? 0) > 0, { state: 'ok', choices: parseKidsChoices('((dog)) I have a ___.:dog/cat/fish|It ___ a long tail.:has/have'), items: [
-      di('Örnekteki gibi yaz', 'a dog', 'I have a dog.', 'I have a cat.'),
-      di('Örnekteki gibi yaz', 'She', 'She has a cat.', 'I have a cat.'),
-    ] }),
-    translate: pick('translate', t.translate, t.translate.items.length > 0, { state: 'ok', items: [
-      { ...di('Bunu İngilizce yaz', 'Benim bir kedim var.', 'I have a cat.'), tip: 'I have / she has · Do / Does … have?' },
-      { ...di('Bunu İngilizce yaz', 'Senin köpeğin var mı?', 'Do you have a dog?'), tip: 'I have / she has · Do / Does … have?' },
-      { ...di('Bunu İngilizce yaz', 'Onun (kız) bisikleti yok.', "She doesn't have a bike.//She does not have a bike."), tip: 'I have / she has · Do / Does … have?' },
-      { ...di('Bunu İngilizce yaz', 'Onun (erkek) bir kedisi var mı?', 'Does he have a cat?'), tip: 'I have / she has · Do / Does … have?' },
-    ] }),
-  }
-  out.previewTags = tags
-  return out
-}
-
-// ── Öğretmen önizlemesinde DURUM SEÇİCİ (giriş ekranındaki kutu) ───────────
-// Hatice her senaryoyu görmeli. Yalnızca persist=false iken etkili; hiçbir şey
-// kaydedilmez. "long" = 8 ünitelik örnek harita (5 bitmiş, 6. yarıda, 7–8 sonra).
-export type KidsScenario = 'start' | 'waiting' | 'approved' | 'long'
-const SAMPLE_UNITS: [string, string][] = [['My Dog', '🐶'], ['Hello!', '👋'], ['My Family', '👪'], ['At School', '🏫'], ['My Day', '☀️'], ['My Toys', '🧸'], ['Colours', '🎨']]
-function sampleUnit(n: number, index: number): KidsTopic {
-  const [title, icon] = SAMPLE_UNITS[n % SAMPLE_UNITS.length]
-  const empty = { state: 'empty' as KState }
-  return {
-    id: `ORNEK-${n + 1}`, index, title, subtitle: 'Örnek ünite · gerçeği henüz yok', icon,
-    color: kidsColor('', index), isNew: false, date: null, locked: false, bookCode: '', approval: '',
-    grammar: { ...empty, slots: [] }, listen: { ...empty, url: '', segments: [] },
-    dictation: { ...empty, url: '', segments: [] }, shadowing: { ...empty, url: '', segments: [], clips: [] },
-    drill: { ...empty, items: [] }, translate: { ...empty, items: [] },
-  }
-}
-function scenarioTopics(raw: KidsTopic[], sc: KidsScenario): KidsTopic[] {
-  const open = raw.filter(t => !t.locked)
-  if (sc === 'approved') {
-    const out = raw.map(t => (t === open[0] ? { ...t, approval: 'tamam' as const } : t))
-    if (open.length < 2) out.push(sampleUnit(0, raw.length))
-    return out
-  }
-  if (sc === 'long') {
-    const out = raw.map(t => ({ ...t }))
-    let n = 0
-    while (out.filter(t => !t.locked).length < 8) out.push(sampleUnit(n++, out.length))
-    out.filter(t => !t.locked).slice(0, 5).forEach(t => { t.approval = 'tamam' })
-    return out
-  }
-  return raw
-}
-// Önizlemede bitmiş sayılacak duraklar (altı durak her zaman açık: withPreviewSamples)
-function scenarioDone(topics: KidsTopic[], sc: KidsScenario): Set<string> {
-  const s = new Set<string>()
-  const open = topics.filter(t => !t.locked)
-  const all = (t: KidsTopic) => { ORDER.forEach(k => s.add(stepKey(t.id, k))); s.add(stepKey(t.id, 'hediye')) }
-  if ((sc === 'waiting' || sc === 'approved') && open[0]) all(open[0])
-  if (sc === 'long') {
-    open.slice(0, 5).forEach(t => { all(t); s.add(stepKey(t.id, 'kutlama')) })
-    if (open[5]) ORDER.slice(0, 3).forEach(k => s.add(stepKey(open[5].id, k)))
-  }
-  return s
-}
-
 // Ünitenin hediyesi: maskotun hediye listesinden ünite sırasıyla
 const giftIndex = (t: KidsTopic, m: Mascot) => ((t.index % m.rewards.length) + m.rewards.length) % m.rewards.length
 // Konu haritasında görünenler: geçilen konular + sıradaki konu (sonrası gizli).
 // Yeni ünite yalnızca öğretmen onaylayınca açılır (30 Kasım): öğretmen
 // bakarken çocuk o ünitede kalır, durakları yeniden oynayabilir.
+// Elle açma (20 Aralık): Units'te "elle_ac" dolu olan ünite ve ondan önceki
+// bütün üniteler akışı beklemeden görünür ve girilebilir; sonrası yine akışla
+// (bitirme + onay). locked TRUE her şeyin üstünde: o ünite hiç görünmez.
 function visibleTopics(topics: KidsTopic[], done: Set<string>): { t: KidsTopic; inf: UInfo }[] {
   const out: { t: KidsTopic; inf: UInfo }[] = []
-  for (const t of topics) {
-    if (t.locked) continue
+  const open = topics.filter(t => !t.locked)
+  let lastManual = -1
+  open.forEach((t, i) => { if (t.manualOpen) lastManual = i })
+  for (let i = 0; i < open.length; i++) {
+    const t = open[i]
     const inf = unitInfo(t, done)
     out.push({ t, inf })
-    if (inf.status !== 'complete') break
+    if (i >= lastManual && inf.status !== 'complete') break
   }
   return out
 }
@@ -793,7 +699,6 @@ function Frame({ topic, card, onBack, right, sub, children }: { topic: KidsTopic
           <img src={IMG(s.img)} alt="" style={{ width: 44, height: 44 }} />
           <h1 className="kd-h" style={{ fontSize: 32, color: s.deep }}>{s.label}</h1>
           {sub}
-          {topic.previewTags?.[card] && <span style={{ padding: '4px 10px', borderRadius: 999, background: '#FFFFFF', border: `2px dashed ${s.ring}`, color: s.deep, fontWeight: 800, fontSize: 13 }}>{topic.previewTags[card]}</span>}
         </div>
         {children}
       </div>
@@ -1276,7 +1181,6 @@ const FOREST_CSS = `
 .kf-ring:active{transform:scale(.95)}
 .kf-ring.cur,.kf-ring.wait{box-shadow:0 12px 25px rgba(26,55,37,.4),0 0 0 4px #edb84a,0 0 0 10px rgba(255,255,255,.55)}
 .kf-ring.cur{animation:kfbreathe 2.4s ease-in-out infinite}
-.kf-ring.lock{background:rgba(225,232,214,.94);color:#7f8d7d;filter:saturate(.5)}
 .kf-prog{position:absolute;inset:-5px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 62%,#000 63%);mask:radial-gradient(circle,transparent 62%,#000 63%)}
 .kf-badge{position:absolute;right:-10px;bottom:-8px;width:32px;height:32px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 4px 10px rgba(0,0,0,.25)}
 .kf-badge img{width:22px;height:22px}
@@ -1285,17 +1189,14 @@ const FOREST_CSS = `
 .kf-spot.cur,.kf-spot.wait{border:3px solid #ffd76a;box-shadow:0 0 0 3px rgba(255,255,255,.55),0 0 22px 6px rgba(255,215,106,.65),inset 0 0 18px rgba(255,236,160,.6)}
 .kf-spot.cur{animation:kfspot 2.4s ease-in-out infinite}
 .kf-spot.done{border-color:#a8e6b8;box-shadow:0 0 0 2px rgba(63,154,99,.55),0 0 14px rgba(168,230,184,.6)}
-.kf-spot.lock{border:2px dashed rgba(255,255,255,.6);background:rgba(40,60,50,.2);box-shadow:none}
 @keyframes kfspot{50%{box-shadow:0 0 0 5px rgba(255,255,255,.6),0 0 34px 12px rgba(255,215,106,.75),inset 0 0 22px rgba(255,236,160,.75)}}
 .kf-disc{position:absolute;z-index:5;transform:translate(-50%,-50%);display:grid;place-items:center;border-radius:50%;background:#fffbe9;border:3px solid #fff;box-shadow:0 6px 14px rgba(26,55,37,.35);line-height:1;pointer-events:none}
-.kf-disc.lock{background:rgba(225,232,214,.94);color:#7f8d7d;filter:saturate(.5)}
 .kf-disc .kf-badge{right:-12px;bottom:-10px}
 .kf-lbl{position:absolute;z-index:5;transform:translateY(-50%);pointer-events:none;padding:4px 12px 3px;border-radius:12px;border:0;background:rgba(255,255,255,.96);color:#26304a;text-align:center;white-space:nowrap;box-shadow:0 8px 18px rgba(21,54,39,.28)}
 .kf-lbl small{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:#b7791f}
 .kf-lbl strong{display:block;font:600 16px/1.1 'Fredoka',sans-serif}
 .kf-lbl em{display:block;font-style:normal;font-size:11px;font-weight:800;color:#5d6782}
 .kf-lbl.cur{background:#2f3b5c;color:#fff}.kf-lbl.cur small,.kf-lbl.cur em{color:#ffe7a6}
-.kf-lbl.lock{background:rgba(238,240,245,.92);color:#7a8299}
 .kf-mascot{position:absolute;z-index:5;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff,#fff3cf);border:4px solid #fff;box-shadow:0 0 0 6px rgba(255,236,160,.45),0 0 28px 8px rgba(255,236,160,.55),0 10px 20px rgba(20,50,35,.35)}
 .kf-soon{position:absolute;z-index:5;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
 .kf-soon span{padding:10px 16px;border-radius:18px;background:#fffdf4;font:600 18px 'Fredoka',sans-serif;box-shadow:0 10px 20px rgba(20,50,35,.3)}
@@ -1446,14 +1347,13 @@ function ForestStyle() { const area = useContext(AreaCtx); return <style>{themed
 function HeartIcon({ on }: { on: boolean }) {
   return <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11Z" fill={on ? '#e97855' : '#d9d4c8'} /></svg>
 }
-const LockIcon = () => <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3m-11 0h12a1 1 0 0 1 1 1v9H5v-9a1 1 0 0 1 1-1Z" /></svg>
 
-// Haritadaki bir ünite: future = çocuk henüz göremez (yalnızca öğretmen önizlemesinde, kilitli)
-interface MapNode { t: KidsTopic; inf: UInfo; future: boolean }
+// Haritadaki bir ünite (çocuğun gördüğü)
+interface MapNode { t: KidsTopic; inf: UInfo }
 
-function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = false, showMemory, dueCount, homeScroll, onBrain, onMemory, onTopic, onNest, onExit }: {
+function KidsHome({ childName, m, life, nodes, current, counts, hold = false, showMemory, dueCount, homeScroll, onBrain, onMemory, onTopic, onNest, onExit }: {
   childName: string; m: Mascot; life: Life; nodes: MapNode[]; current: { t: KidsTopic; inf: UInfo } | null
-  counts: Counts; preview: boolean; showMemory: boolean; dueCount: number; homeScroll: { current: number }
+  counts: Counts; showMemory: boolean; dueCount: number; homeScroll: { current: number }
   hold?: boolean   // üstte sürpriz/kutlama ekranı açık: Luna yürümeye başlamaz
   onBrain: () => void; onMemory: () => void; onTopic: (id: string) => void; onNest: () => void; onExit: () => void
 }) {
@@ -1484,10 +1384,9 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   const tiles = fm ? fm.sections : Math.max(1, Math.ceil(nodes.length / PER_SECTION))
   const total = MAP_TOP + tiles * tileH
   const curIdx = current ? nodes.findIndex(n => n.t.id === current.t.id) : -1
-  let lastOpen = -1
-  nodes.forEach((n, i) => { if (!n.future) lastOpen = i })
-  // Çocuk: harita son açık ünitenin biraz altında biter. Öğretmen: bütün harita.
-  const mapH = preview ? total : Math.min(total, Math.max(vp.h, (lastOpen >= 0 ? slot(lastOpen).y : 0) + vp.h * 0.45))
+  const lastOpen = nodes.length - 1
+  // Harita son açık ünitenin biraz altında biter
+  const mapH = Math.min(total, Math.max(vp.h, (lastOpen >= 0 ? slot(lastOpen).y : 0) + vp.h * 0.45))
 
   // Bölüm çubuğu: kaydırdıkça değişir
   const [sec, setSec] = useState(0)
@@ -1522,9 +1421,9 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
     return { x, y: orka ? p.y - lH * 0.6 : p.y + p.h * 0.25 - lH }
   }
   const lunaKey = `nc_luna_at_${area}`
-  // Maskotun en son durduğu ünite (cihazda; öğretmen önizlemesinde kaydedilmez)
+  // Maskotun en son durduğu ünite (cihazda)
   const [lunaFrom, setLunaFrom] = useState<number>(() => {
-    if (!rig || preview || curIdx < 0) return -1
+    if (!rig || curIdx < 0) return -1
     try {
       const id = localStorage.getItem(lunaKey)
       const i = id ? nodes.findIndex(n => n.t.id === id) : -1
@@ -1535,7 +1434,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
   const lunaEl = useRef<HTMLDivElement>(null)
   const lastCur = useRef(curIdx)
   useEffect(() => {
-    if (!rig || preview || curIdx < 0) return undefined
+    if (!rig || curIdx < 0) return undefined
     let from = lunaFrom
     if (from < 0 && lastCur.current >= 0 && curIdx > lastCur.current) { from = lastCur.current; setLunaFrom(from) }
     lastCur.current = curIdx
@@ -1544,12 +1443,12 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
     const t = window.setTimeout(() => setWalk({ a: lunaSpot(from), b: lunaSpot(curIdx) }), 700)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rig, preview, hold, curIdx])
+  }, [rig, hold, curIdx])
   useEffect(() => {
-    if (!rig || preview || hold || curIdx < 0 || lunaFrom >= 0) return
+    if (!rig || hold || curIdx < 0 || lunaFrom >= 0) return
     try { localStorage.setItem(lunaKey, nodes[curIdx].t.id) } catch { /* yok */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rig, preview, hold, curIdx])
+  }, [rig, hold, curIdx])
   useEffect(() => {
     if (!walk) return undefined
     const { a, b } = walk
@@ -1567,24 +1466,6 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
   }, [walk])
-  // Öğretmen önizlemesi: bütün hâller
-  const [lPose, setLPose] = useState<string | undefined>(undefined)
-  const [lJump, setLJump] = useState(0)
-  const [lMeow, setLMeow] = useState(0)
-  const walkDemo = () => {
-    if (curIdx < 0 || walk) return
-    setLPose(undefined)
-    const b = lunaSpot(curIdx)
-    const a = curIdx > 0 ? lunaSpot(curIdx - 1) : { x: b.x + (b.x > W / 2 ? -220 : 220), y: b.y }
-    setWalk({ a, b })
-  }
-  const rigCmd = (c: string) => {
-    if (c === 'zipla' || c === 'sicra') { setLPose(undefined); setLJump(j => j + 1) }
-    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
-    else if (c === 'sevin') { setLPose(undefined); orkaSqueak(); setLMeow(n => n + 1) }
-    else if (c === 'yuru' || c === 'yuz') walkDemo()
-    else setLPose(c === 'otur' || c === 'on' ? undefined : c)
-  }
   const moving = luna ? 'yuru' : 'yuz'
   const live = (size: number, extra?: { pose?: string; flip?: boolean; jump?: number; meow?: number; onTap?: () => void }) => luna
     ? <LunaLive m={m} life={life} size={size} pose={extra?.pose as LunaPose | undefined} flip={extra?.flip} jump={extra?.jump} meow={extra?.meow} onTap={extra?.onTap} />
@@ -1595,7 +1476,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
     const at = walk ? walk.a : lunaSpot(lunaFrom >= 0 ? lunaFrom : curIdx)
     mascot = (
       <div ref={lunaEl} style={{ position: 'absolute', zIndex: 5, left: at.x, top: at.y, width: lW, height: lH }}>
-        {live(lH, { pose: walk ? moving : lPose, flip: !!walk && walk.b.x < walk.a.x, jump: lJump, meow: lMeow, onTap: () => setLPose(undefined) })}
+        {live(lH, { pose: walk ? moving : undefined, flip: !!walk && walk.b.x < walk.a.x })}
       </div>
     )
   } else if (rig) {
@@ -1637,10 +1518,10 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
         {nodes.map((n, i) => {
           const p = slot(i)
           const isCur = i === curIdx
-          const st = n.future ? 'lock' : n.inf.status === 'complete' ? 'done' : n.inf.status === 'waiting' ? 'wait' : isCur ? 'cur' : 'open'
+          const st = n.inf.status === 'complete' ? 'done' : n.inf.status === 'waiting' ? 'wait' : isCur ? 'cur' : 'open'
           const d = Math.round(Math.max(40, Math.min(p.h * 0.78, 74)))
           const frac = n.inf.stops.length ? n.inf.done.length / n.inf.stops.length : 0
-          const sub = st === 'lock' ? 'Sonra açılacak' : st === 'done' ? 'Bitti' : st === 'wait' ? 'Öğretmenin bakıyor'
+          const sub = st === 'done' ? 'Bitti' : st === 'wait' ? 'Öğretmenin bakıyor'
             : n.inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${n.inf.done.length}/${n.inf.stops.length}`
           const right = labelRight(p)
           return (
@@ -1649,7 +1530,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
                 style={{ left: p.x, top: p.y, width: p.w, height: p.h }} />
               <span className={'kf-disc ' + st} aria-hidden="true" style={{ left: p.x, top: p.y, width: d, height: d, fontSize: Math.round(d * 0.48) }}>
                 {isCur && frac > 0 && <span className="kf-prog" style={{ background: `conic-gradient(#3f9a63 ${frac * 360}deg, transparent 0)` }} />}
-                {st === 'lock' ? <LockIcon /> : <span>{n.t.icon}</span>}
+                <span>{n.t.icon}</span>
                 {st === 'done' && <span className="kf-badge"><img src={IMG('trophy')} alt="" /></span>}
                 {st === 'wait' && <span className="kf-badge"><img src={IMG('hourglass')} alt="" /></span>}
               </span>
@@ -1699,13 +1580,6 @@ function KidsHome({ childName, m, life, nodes, current, counts, preview, hold = 
         <span className="kf-nesti"><TreeHouseIcon size={40} /></span>
         <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : area === 'child_oztug' ? "Orka'nın evine git" : 'Kedi evine git'}</small></span>
       </button>
-
-      {/* Öğretmen önizlemesi: Luna'nın bütün hâlleri (çocuk görmez) */}
-      <RigPreviewBar on={preview && !!rig} name={luna ? 'Luna' : 'Orka'} onCmd={rigCmd} style={{ bottom: W < 700 ? 96 : 14 }}
-        active={walk ? moving : lPose ?? (luna ? 'otur' : 'on')}
-        items={luna
-          ? [{ k: 'otur', label: 'Otur', state: true }, { k: 'yuru', label: 'Yürü', state: true }, { k: 'zipla', label: 'Zıpla' }, { k: 'miyav', label: 'Miyav' }, { k: 'uzan', label: 'Uzan', state: true }, { k: 'uyu', label: 'Uyu', state: true }]
-          : [{ k: 'on', label: 'Süzül', state: true }, { k: 'yuz', label: 'Yüz', state: true }, { k: 'sevin', label: 'Sevin' }, { k: 'sicra', label: 'Sıçra' }, { k: 'uyu', label: 'Uyu', state: true }]} />
 
       {/* Sol alt: My Brain, (atanmış kart varsa) Memory */}
       <nav className="kf-dock" aria-label="Hızlı erişim">
@@ -1967,19 +1841,10 @@ function useNestCam() {
   useEffect(() => { const on = () => setC(nestCam()); addEventListener('resize', on); return () => removeEventListener('resize', on) }, [])
   return c
 }
-function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; life: Life; counts: Counts; preview?: boolean; onBack: () => void }) {
+function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: Counts; onBack: () => void }) {
   const rig = m.rig
   const luna = rig === 'luna'
   const [boxW, boxRef] = useBoxWidth<HTMLDivElement>()
-  const [lPose, setLPose] = useState<string | undefined>(undefined)
-  const [lJump, setLJump] = useState(0)
-  const [lMeow, setLMeow] = useState(0)
-  const rigCmd = (c: string) => {
-    if (c === 'zipla' || c === 'sicra') { setLPose(undefined); setLJump(j => j + 1) }
-    else if (c === 'miyav') { setLPose(undefined); lunaMeow(); setLMeow(n => n + 1) }
-    else if (c === 'sevin') { setLPose(undefined); orkaSqueak(); setLMeow(n => n + 1) }
-    else setLPose(c === 'otur' || c === 'on' ? undefined : c)
-  }
   const area = useContext(AreaCtx)
   const ocean = useOcean()
   const scene = useScene()
@@ -2036,8 +1901,8 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
             {rig
         ? (boxW > 0
           ? (luna
-            ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} pose={lPose as LunaPose | undefined} jump={lJump} meow={lMeow} rest big onTap={() => setLPose(undefined)} />
-            : <OrkaLive m={m} life={life} size={Math.round(boxW / ORKA_RATIO)} pose={lPose as OrkaPose | undefined} jump={lJump} hop={lMeow} rest big onTap={() => setLPose(undefined)} />)
+            ? <LunaLive m={m} life={life} size={Math.round(boxW / LUNA_RATIO)} rest big />
+            : <OrkaLive m={m} life={life} size={Math.round(boxW / ORKA_RATIO)} rest big />)
           : <div style={{ width: '100%', aspectRatio: String(luna ? LUNA_RATIO : ORKA_RATIO) }} />)
         : <MascotBtn m={m} life={life} style={{ width: '100%' }} big />}
       <span className="kn-cname">{m.name ?? m.label}{m.stageName && <small>{m.stageName}</small>}</span>
@@ -2109,11 +1974,6 @@ function NestPage({ m, life, counts, preview = false, onBack }: { m: Mascot; lif
         {roomEl}
       </div>
       )}
-      <RigPreviewBar on={preview && !!rig} name={luna ? 'Luna' : 'Orka'} onCmd={rigCmd} style={{ bottom: 10 }}
-        active={lPose ?? (luna ? 'otur' : 'on')}
-        items={luna
-          ? [{ k: 'otur', label: 'Otur', state: true }, { k: 'zipla', label: 'Zıpla' }, { k: 'miyav', label: 'Miyav' }, { k: 'uzan', label: 'Uzan', state: true }, { k: 'uyu', label: 'Uyu', state: true }]
-          : [{ k: 'on', label: 'Süzül', state: true }, { k: 'sevin', label: 'Sevin' }, { k: 'sicra', label: 'Sıçra' }, { k: 'uyu', label: 'Uyu', state: true }]} />
     </div>
   )
 }
@@ -2207,7 +2067,6 @@ const KS_CSS = `
 .ks-head small{display:block;color:#ffe7a6;font-size:11px;font-weight:800;letter-spacing:.12em}
 .ks-head h1{margin:0;font:600 clamp(28px,3.6vw,40px)/1.05 'Fredoka',sans-serif}
 .ks-head p{margin:4px 0 0;font-size:14px;font-weight:800}
-.ks-tag{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:99px;background:rgba(255,253,244,.92);color:#8a5a0b;font-size:12px;font-weight:800;text-shadow:none;border:2px dashed #e8bf69}
 .ks-back{display:grid;place-items:center;width:52px;height:52px;padding:0;border-radius:50%;color:#26304a;cursor:pointer;background:rgba(255,253,244,.7);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(15,48,35,.16),inset 0 1px 0 rgba(255,255,255,.95)}
 .ks-hr{display:flex;align-items:center;gap:8px}
 .ks-step{min-width:132px;padding:9px 13px 10px;border-radius:16px;color:#26304a;white-space:nowrap;background:rgba(255,253,244,.7);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(15,48,35,.16),inset 0 1px 0 rgba(255,255,255,.95)}
@@ -2563,7 +2422,6 @@ function KsShell({ topic, card, eyebrow, title, note, step, onBack, children }: 
             <small>{eyebrow}</small>
             <h1>{title}</h1>
             {note && <p>{note}</p>}
-            {topic.previewTags?.[card] && <span className="ks-tag">{topic.previewTags[card]}</span>}
           </div>
           <span className="ks-hr"><HomeButton /><ExitButton /><KsStep step={step} /></span>
         </header>
@@ -3540,7 +3398,7 @@ export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
   )
 }
 
-function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, scenario = 'start', childView = false, onBrain, onMemory, onExit, homeScroll, mascotRows, giftRows, balloonRows }: {
+function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps, brainItems, brainStatus, unut, showMemory, persist, onBrain, onMemory, onExit, homeScroll, mascotRows, giftRows, balloonRows }: {
   childName: string
   childArea: ChildArea
   mascotRows?: KMascotRow[]   // Sheets "maskot" (yoksa hazır liste)
@@ -3553,9 +3411,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   brainStatus: string
   unut: UnutState
   showMemory: boolean
-  persist: boolean      // false: öğretmen önizliyor, hiçbir şey kaydedilmez
-  scenario?: KidsScenario   // yalnızca önizlemede: giriş ekranındaki durum seçici
-  childView?: boolean       // yalnızca önizlemede: "Çocuğun gözüyle" – ekran çocuğunkiyle aynı (örnek içerik, kilitli üniteler, hâl düğmeleri yok); yine hiçbir şey kaydedilmez
+  persist: boolean      // false: öğretmen bakıyor — ekran çocuğunkiyle aynı, hiçbir şey kaydedilmez (20 Aralık)
   onBrain: () => void
   onMemory: () => void
   onExit: () => void
@@ -3579,10 +3435,10 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   const prevDepth = useRef(0)
 
   // ── Durak kayıtları ──
-  // Öğretmen önizlemesinde altı durak hep görünür (boşlar örnek içerikle)
-  const teacher = !persist && !childView
-  const topics = useMemo(() => (persist ? rawTopics : teacher ? scenarioTopics(rawTopics, scenario).map(withPreviewSamples) : scenarioTopics(rawTopics, scenario)), [rawTopics, persist, teacher, scenario])
-  const [done, setDone] = useState<Set<string>>(() => (persist ? new Set(readKidsLocal(uid).map(r => stepKey(r.unit_id, r.step))) : scenarioDone(topics, scenario)))
+  // Öğretmen de çocuğun ekranının aynısını görür (20 Aralık: öğretmen önizlemesi,
+  // örnek içerik ve durum seçici kaldırıldı); öğretmende hiçbir şey kaydedilmez.
+  const topics = rawTopics
+  const [done, setDone] = useState<Set<string>>(() => (persist ? new Set(readKidsLocal(uid).map(r => stepKey(r.unit_id, r.step))) : new Set()))
   useEffect(() => {
     if (!persist) return undefined
     let alive = true
@@ -3603,24 +3459,17 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
     return true
   }, [persist, uid])
 
-  // Önizleme "Hepsi bitti · öğretmen bakıyor": açılışta ilk ünitenin sürpriz kutusu
-  const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(() => {
-    if (persist || scenario !== 'waiting') return null
-    const t0 = topics.find(t => !t.locked)
-    return t0 ? { topic: t0.id, gift: giftIndex(t0, mBase) } : null
-  })
+  const [surprise, setSurprise] = useState<{ topic: string; gift: number } | null>(null)
 
   const vis = useMemo(() => visibleTopics(topics, done), [topics, done])
   const counts = useMemo(() => countRewards(topics, done, mBase), [topics, done, mBase])
   // Maskotun o anki hâli: maskot sayfasında kupa eşiği ulaşılan son satır
   const m = useMemo(() => withStage(mBase, stagesRows, counts.trophies), [mBase, stagesRows, counts.trophies])
   const current = vis.find(v => v.inf.status !== 'complete') ?? vis[vis.length - 1] ?? null
-  // Haritadaki üniteler: çocukta yalnızca görünenler; öğretmen önizlemesinde
-  // sonraki üniteler de kilitli olarak (çocuk hiç görmez)
+  // Ünite numarası: kilitsiz üniteler içindeki sıra
   const openTopics = useMemo(() => topics.filter(t => !t.locked), [topics])
-  const nodes: MapNode[] = useMemo(() => (!teacher
-    ? vis.map(v => ({ ...v, future: false }))
-    : openTopics.map((t, i) => ({ t, inf: unitInfo(t, done), future: i >= vis.length }))), [teacher, vis, openTopics, done])
+  // Haritadaki üniteler: yalnızca görünenler (öğretmende de aynı)
+  const nodes: MapNode[] = vis
 
   const topic = nav.topic ? topics.find(t => t.id === nav.topic) ?? null : null
   const tInf = topic ? unitInfo(topic, done) : null
@@ -3723,7 +3572,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   )
 
   if (nav.nest) {
-    return pokeRoot(<NestPage m={m} life={life} counts={counts} preview={teacher} onBack={back} />)
+    return pokeRoot(<NestPage m={m} life={life} counts={counts} onBack={back} />)
   }
   if (topic && tInf) {
     return pokeRoot(
@@ -3737,7 +3586,7 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
   }
   return pokeRoot(
     <>
-      <KidsHome childName={childName} m={m} life={life} nodes={nodes} current={current} counts={counts} preview={teacher} hold={showSurprise || !!finaleTopic}
+      <KidsHome childName={childName} m={m} life={life} nodes={nodes} current={current} counts={counts} hold={showSurprise || !!finaleTopic}
         showMemory={showMemory} dueCount={unut.dueCount} homeScroll={homeScroll}
         onBrain={onBrain} onMemory={onMemory} onExit={onExit}
         onTopic={id => open({ topic: id, card: null, nest: false })}

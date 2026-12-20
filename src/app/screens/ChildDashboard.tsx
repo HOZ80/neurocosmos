@@ -5,14 +5,13 @@ import type { Account, AreaId } from '../../auth'
 import { ChildBrainView, useChildBrain } from '../../ChildBrain'
 import { KIDS_BALLOON_SHEET_CSV_URL, KIDS_GIFTS_SHEET_CSV_URL, KIDS_MASCOT_SHEET_CSV_URL } from '../sheetUrls'
 import { KidsArea } from '../../KidsTopics'
-import type { KidsDeps, KidsScenario, KidsTopic } from '../../KidsTopics'
+import type { KidsDeps, KidsTopic } from '../../KidsTopics'
 import type { MemoryItem } from '../../memoryShared'
-import { UnutmamaView, useSampleUnutmama, useUnutmama } from '../../UnutmamaView'
+import { UnutmamaView, useUnutmama } from '../../UnutmamaView'
 import { answerHint, formatExpectedForDisplay } from '../answerCheck'
 import { fetchBrain, listBrainPeople } from '../../brainStore'
 import { loadCachedThenFresh } from '../../sheetCache'
 import { looksLikeCsv, parseCSV, parseKidsBalloonRows, parseKidsGiftRows, parseKidsMascotRows } from '../sheetParsers'
-import { readKidsChildView, readKidsScenario } from '../sessionPrefs'
 import { renderInlineMarkup } from '../ui'
 import { useActivityPlace } from '../../activityStore'
 
@@ -46,13 +45,9 @@ export function ChildDashboard({ childName, childArea, unitTitles, onExit, accou
   const brain = useChildBrain(() => loadChildBrain(accountId, childArea, !memoryEnabled))
   const [showBrain, setShowBrain] = useState(false)
   // Memory (Unutmama): yalnızca çocuğa atanmış kart varsa görünür.
-  // Öğretmen paneli önizlerken kapalı (öğretmenin kendi kartları burada görünmesin).
-  // Öğretmen önizlerken: kendi kartları yerine üç ÖRNEK kart (hiçbir yere yazılmaz)
-  const realUnut = useUnutmama(accountId, memoryEnabled)
-  const sampleUnut = useSampleUnutmama()
-  const unut = memoryEnabled ? realUnut : sampleUnut
-  const [scenario] = useState<KidsScenario>(() => (memoryEnabled ? 'start' : readKidsScenario()))
-  const [childView] = useState<boolean>(() => (!memoryEnabled && readKidsChildView()))
+  // Öğretmen paneli açtığında kapalı (öğretmenin kendi kartları burada görünmesin;
+  // 20 Aralık: örnek kartlar da kalktı, öğretmen çocuğun ekranını görür)
+  const unut = useUnutmama(accountId, memoryEnabled)
   const mascotRows = useKidsSheet(KIDS_MASCOT_SHEET_CSV_URL, parseKidsMascotRows)
   const giftRows = useKidsSheet(KIDS_GIFTS_SHEET_CSV_URL, parseKidsGiftRows)
   const balloonRows = useKidsSheet(KIDS_BALLOON_SHEET_CSV_URL, parseKidsBalloonRows)
@@ -92,9 +87,6 @@ export function ChildDashboard({ childName, childArea, unitTitles, onExit, accou
       unut={unut}
       showMemory={unut.status === 'ok' && unut.cards.length > 0}
       persist={memoryEnabled}
-      scenario={scenario}
-      childView={childView}
-      key={scenario + (childView ? '-c' : '')}
       onBrain={() => { panelScroll.current = window.scrollY; brain.reload(); setShowBrain(true); window.scrollTo(0, 0) }}
       onMemory={() => { panelScroll.current = window.scrollY; setShowMemory(true); window.scrollTo(0, 0) }}
       onExit={onExit}

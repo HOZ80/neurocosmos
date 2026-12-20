@@ -1,10 +1,7 @@
 // Giriş ekranı: kimin çalışacağını seçme (gruplar, çocuk panelleri, Kişisel),
-// öğretmenin Canlı Ders ve çocuk paneli önizleme düğmeleri. (App.tsx'ten taşındı.)
-import { useState } from 'react'
+// öğretmenin Canlı Ders düğmesi. (App.tsx'ten taşındı.)
 import type { AreaId } from '../../auth'
 import InstallButton from '../../InstallButton'
-import { KIDS_SCENARIOS, readKidsChildView, readKidsScenario, writeKidsChildView, writeKidsScenario } from '../sessionPrefs'
-import type { KidsScenario } from '../../KidsTopics'
 
 // ─── Giriş ───────────────────────────────────────────────────────────────────
 // Eski sabit şifreler (kart şifreleri ve Kişisel alan şifresi) kaldırıldı.
@@ -39,8 +36,6 @@ export function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, 
   }
   // Bu hesaba açık olmayan kartlar: görünür ama soluk ve kilitli.
   const lockedCard: React.CSSProperties = { ...cardBase, opacity: 0.4, cursor: 'not-allowed' }
-  const [kidsScenario, setKidsScenario] = useState<KidsScenario>(readKidsScenario)
-  const [kidsChildView, setKidsChildView] = useState<boolean>(readKidsChildView)
   const screen = (
     <div style={{
       minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -126,33 +121,6 @@ export function EntryScreen({ onPickProfile, onPickOwner, canUse, greetingName, 
           </div>
           <span style={{ color: dark.textMuted, fontSize: '18px' }}>→</span>
         </button>
-
-        {/* Yalnızca öğretmende: çocuk paneli önizlemesinde hangi durum görünsün (P39, 1 Aralık) */}
-        {isTeacher && (
-          <div style={{ border: `1px dashed ${dark.line}`, borderRadius: '16px', padding: '14px 14px 12px' }}>
-            <div style={{ fontSize: '13px', fontWeight: 600, color: dark.textMuted, marginBottom: '10px' }}>Çocuk paneli önizlemesi – hangi durum görünsün?</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              {KIDS_SCENARIOS.map(([v, label]) => (
-                <button key={v} type="button" onClick={() => { setKidsScenario(v); writeKidsScenario(v) }} aria-pressed={kidsScenario === v}
-                  style={{ minHeight: '38px', padding: '6px 12px', borderRadius: '12px', cursor: 'pointer', fontSize: '13px', fontWeight: 600,
-                    border: `1px solid ${kidsScenario === v ? dark.spark : dark.line}`, background: kidsScenario === v ? `${dark.spark}22` : 'transparent', color: dark.text }}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div style={{ fontSize: '13px', fontWeight: 600, color: dark.textMuted, margin: '12px 0 10px' }}>Nasıl görünsün?</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              {([[false, 'Öğretmen görünümü'], [true, 'Çocuğun gözüyle']] as [boolean, string][]).map(([v, label]) => (
-                <button key={label} type="button" onClick={() => { setKidsChildView(v); writeKidsChildView(v) }} aria-pressed={kidsChildView === v}
-                  style={{ minHeight: '38px', padding: '6px 12px', borderRadius: '12px', cursor: 'pointer', fontSize: '13px', fontWeight: 600,
-                    border: `1px solid ${kidsChildView === v ? dark.spark : dark.line}`, background: kidsChildView === v ? `${dark.spark}22` : 'transparent', color: dark.text }}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div style={{ fontSize: '12px', color: dark.textMuted, marginTop: '8px', lineHeight: 1.45 }}>Çocuğun gözüyle: örnek içerik, kilitli üniteler ve önizleme düğmeleri görünmez. İki görünümde de hiçbir şey kaydedilmez.</div>
-          </div>
-        )}
 
         {/* Kitaplık: yalnızca bu alanı açık olan hesaplarda görünür. */}
         {canUse('library') && (

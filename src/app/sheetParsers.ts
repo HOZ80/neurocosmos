@@ -189,6 +189,7 @@ export function parseUnitsSheet(rows: Record<string, string>[]): UnitsSheetData 
         simge: r.simge?.trim() || '',
         renk: r.renk?.trim() || '',
         onay: r.onay?.trim() || '',
+        elle_ac: r.elle_ac?.trim() || '',
       })
     }
   })

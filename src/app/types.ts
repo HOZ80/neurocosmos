@@ -183,6 +183,7 @@ export interface UnitRow {
   kitap_kodu: string
   simge: string
   renk: string
+  elle_ac: string              // çocuk konusu: akışı beklemeden aç — TRUE/ikisi = iki çocuğa, omur/oztug = yalnız o çocuğa (20 Aralık)
   onay: string                 // çocuk konusu: öğretmen onayı – onay kutusu (TRUE/evet/1/doğru) ya da eski "tamam"; başka her şey = bekliyor
 }
 

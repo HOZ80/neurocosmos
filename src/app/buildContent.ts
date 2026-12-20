@@ -176,6 +176,7 @@ export function buildKidsTopics(c: SiteContent, area: 'child_omur' | 'child_oztu
       locked: r.unit_locked === 'true',
       bookCode: r.kitap_kodu.toUpperCase(),
       approval: cellWordIs(r.onay, YES_WORDS) || normTr(r.onay) === 'tamam' ? 'tamam' : '',
+      manualOpen: (() => { const v = normTr(r.elle_ac); return cellWordIs(r.elle_ac, YES_WORDS) || v.includes('ikisi') || v.includes('hepsi') || v.includes(who) })(),
       grammar: { state: state(r.grammar_locked, slots.length > 0), slots },
       listen: { state: state(r.scene_locked, !!r.audio_video_url), url: r.audio_video_url, segments: kidsSceneSegs(clean(mediaSrtByUnit[id]), clean(mediaTrSrtByUnit[id]), r.sahne_kelimeler, r.sahne_gorseller) },
       dictation: { state: state(r.dictation_locked, clean(dSegs).length > 0, dictWanted && dSegs === undefined), url: r.dictation_audio_url, segments: clean(dSegs), namesShow: parseNameCell(r.dictation_goster), namesAsk: parseNameCell(r.dictation_sor), gaps: r.dictation_bosluk.split(/[,;]+/).map(x => x.trim()).filter(Boolean), fullN: Number.isFinite(fullN) && fullN >= 0 ? fullN : undefined },
