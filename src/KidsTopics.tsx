@@ -95,7 +95,7 @@ export interface KidsTopic {
 export type HintPart = { word: string; kind: 'ok' | 'hint' | 'mask' }
 export interface KidsDeps {
   renderInline: (text: string) => ReactNode[]
-  answerHint: (expected: string, typed: string) => { allOk: boolean; parts: HintPart[]; extra: boolean; target: string }
+  answerHint: (expected: string, typed: string) => { allOk: boolean; parts: HintPart[]; extra: boolean; target: string; fixes: string[] }
   showExpected: (expected: string) => string
 }
 
@@ -2445,7 +2445,7 @@ function useShowFeedback(dep: unknown) {
   useEffect(() => {
     if (!dep) return
     const t = window.setTimeout(() => {
-      const el = document.querySelector('.ks-body .ks-box.ok, .ks-body .ks-box.no, .ks-body .ks-opts .ok, .ks-body .ks-opts .no')
+      const el = document.querySelector('.ks-body .ks-box.apos') ?? document.querySelector('.ks-body .ks-box.ok, .ks-body .ks-box.no, .ks-body .ks-opts .ok, .ks-body .ks-opts .no')
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }, 30)
     return () => window.clearTimeout(t)
@@ -3144,6 +3144,8 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
     return ksShuffle([...words, ...dis].map((w, id) => ({ w, id })), run.i + 11)
   }, [q, pool, run.i])
   const typedAnswer = mode === 'blocks' && q ? it.picked.map(id => bank.find(b => b.id === id)?.w ?? '').join(' ') : it.typed
+  // Kesme işareti unutulmuşsa doğru sayılır, altında uyarı çıkar (mikrofonla söylenip düzeltilmeyende çıkmaz)
+  const fixes = ok && q && mode === 'write' && ds.heard?.trim() !== it.typed.trim() ? deps.answerHint(q.expected, it.typed).fixes : []
   const hint = wrong && q && mode === 'write' ? deps.answerHint(q.expected, it.typed) : null
   function reset(nextMode?: 'write' | 'blocks') { ds.reset(); setIt(freshItem()); if (nextMode) setMode(nextMode) }
   function check() {
@@ -3283,6 +3285,7 @@ function KidsDrill({ topic, m, deps, step, onBack, onDone, card = 'drill' }: { t
       <>
         {intro}{dots2}{work}
         {ok && <div className="ks-box ok">{it.medal ? '🏅 Meydan okumayı başardın!' : `⭐ ${okText(it.wrongFirst)}`} <SayBtn text={doneSentence(cur)} /></div>}
+        {fixes.length > 0 && <div className="ks-box info apos">💡 Kesme işaretini unutma: <b>{fixes.join(', ')}</b></div>}
         {wrong && <div className="ks-box no">Neredeyse! Bir daha dene.</div>}
         {it.revealed && !ok && <div className="ks-box ans"><SayBtn text={doneSentence(cur)} /> Cevap: {ans} <span style={{ fontWeight: 700 }}>— şimdi sen {cur.t === 'choice' ? 'seç' : mode === 'blocks' ? 'kur' : 'yaz'}</span></div>}
       </>

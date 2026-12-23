@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import { renderInlineMarkup, speakEnglish } from '../ui'
 import { drillNormalize } from '../drillHelpers'
 import type { DrillQueueItem } from '../drillHelpers'
-import { splitAcceptedAnswers } from '../answerCheck'
+import { missesApostrophe, splitAcceptedAnswers } from '../answerCheck'
 
 // Aşama adları ekranda Türkçe.
 export const STAGE_TR: Record<string, string> = {
@@ -185,15 +185,17 @@ export function DrillAnswerBox({ answer, onChange, onCheck, onSkip, expected, mi
 
 // İki kelime dizisinde ortak olanları bulur (büyük-küçük harf, noktalama ve
 // kısaltma farkı yok sayılır — cevap kontrolüyle aynı kural).
+// b'de kesme işareti unutulan kelime ("cant") de aynı sayılır.
 function lcsMarks(a: string[], b: string[]): [boolean[], boolean[]] {
   const A = a.map(drillNormalize), B = b.map(drillNormalize)
+  const same = (x: number, y: number) => A[x] === B[y] || missesApostrophe(a[x], b[y])
   const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0))
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
-    dp[i][j] = A[i - 1] === B[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1])
+    dp[i][j] = same(i - 1, j - 1) ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1])
   const ma = a.map(() => false), mb = b.map(() => false)
   let i = a.length, j = b.length
   while (i > 0 && j > 0) {
-    if (A[i - 1] === B[j - 1]) { ma[i - 1] = true; mb[j - 1] = true; i--; j-- }
+    if (same(i - 1, j - 1)) { ma[i - 1] = true; mb[j - 1] = true; i--; j-- }
     else if (dp[i - 1][j] >= dp[i][j - 1]) i--
     else j--
   }
@@ -202,7 +204,8 @@ function lcsMarks(a: string[], b: string[]): [boolean[], boolean[]] {
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean)
 
 // ── Doğru: tam cümle, değişen kısım renkli, 🔊 ──
-export function DrillGood({ sentence, model }: { sentence: string; model?: string }) {
+// fixes doluysa (kesme işareti unutulmuş) uyarı ve "Devam" düğmesi görünür.
+export function DrillGood({ sentence, model, fixes = [], onNext }: { sentence: string; model?: string; fixes?: string[]; onNext: () => void }) {
   const w = words(sentence)
   const marks = model ? lcsMarks(w, words(plain(model)))[0] : w.map(() => true)
   return (
@@ -212,6 +215,13 @@ export function DrillGood({ sentence, model }: { sentence: string; model?: strin
         {w.map((x, i) => <span key={i}>{i > 0 && ' '}<span className={marks[i] ? undefined : 'nd-hit'}>{x}</span></span>)}
         <button type="button" className="nc-say" onClick={() => speakEnglish(sentence)} aria-label="Dinle">🔊</button>
       </div>
+      {fixes.length > 0 && (<>
+        <div className="nd-apos">💡 Kesme işaretini unutma: <b>{fixes.join(', ')}</b></div>
+        <div className="nd-fbbtns">
+          <button type="button" className="nd-pri" autoFocus onClick={onNext}
+            onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}>Devam</button>
+        </div>
+      </>)}
     </div>
   )
 }
@@ -298,6 +308,8 @@ export const DRILL_CSS = `
 .nd-fb-h{font-weight:700;font-size:18px;line-height:1;margin-bottom:10px}
 .nd-fb.good .nd-fb-h{color:#1f8a52}
 .nd-fb.bad .nd-fb-h{color:#c2492d}
+.nd-apos{background:#fff;border-radius:14px;padding:12px 16px;margin-top:14px;font-size:16px;line-height:1.5;color:var(--nd-ink)}
+.nd-apos b{font-size:19px;color:var(--nd-pd)}
 .nd-big{font-weight:700;font-size:24px;line-height:1.45;color:var(--nd-ink)}
 .nd-line{display:flex;gap:12px;align-items:baseline;margin:8px 0}
 .nd-line>b{flex:none;width:86px;font-size:14px;letter-spacing:.05em;text-transform:uppercase;color:var(--nd-mut)}

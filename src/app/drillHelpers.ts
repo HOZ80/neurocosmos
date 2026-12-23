@@ -1,7 +1,7 @@
 // Drill'in arka plan işleri: aşama sırası, cevap benzerliği, ilerlemenin ve
 // konuların tarayıcıda saklanması, günlük yapay zekâ kotası. (App.tsx'ten taşındı.)
 import type { DrillProgress, DrillTopic } from './types'
-import { expandContractions } from './answerCheck'
+import { expandContractions, looseTokens } from './answerCheck'
 import { loadDrillProgressLocal, loadDrillTopicsLocal, saveDrillProgressLocal, saveDrillTopicsLocal } from '../memoryStore'
 import { rowsToDrillTopics } from './sheetParsers'
 
@@ -50,11 +50,11 @@ export function drillWordDiff(expected: string, given: string): { expectedHtml: 
 // yazdığına en çok benzeyen tek alternatifle karşılaştırmak için seçim yapar.
 export function pickClosestAccepted(accepted: string[], given: string): string {
   if (accepted.length <= 1) return accepted[0] ?? ''
-  const givenWords = drillNormalize(given).split(' ').filter(Boolean)
   let best = accepted[0]
   let bestScore = -1
   for (const alt of accepted) {
     const altWords = drillNormalize(alt).split(' ').filter(Boolean)
+    const givenWords = looseTokens(given, altWords, drillNormalize)
     let score = 0
     const len = Math.min(givenWords.length, altWords.length)
     for (let i = 0; i < len; i++) if (givenWords[i] === altWords[i]) score++

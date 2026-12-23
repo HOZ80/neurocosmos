@@ -9,7 +9,7 @@ import type { DrillProgress, DrillTopic, Unit } from '../types'
 import { DrillSpeechNotice, MicButton, speechSupported, useDrillSpeech } from '../../speechInput'
 import { activitySpeech, activityStat, bump } from '../../activityStore'
 import { adoptNumericDrillProgress, flushDrillPending, mergeNewerDrill, migrateLegacyDrill, syncDrillUnit } from '../../memoryStore'
-import { formatExpectedForDisplay, splitAcceptedAnswers } from '../answerCheck'
+import { findAccepted, formatExpectedForDisplay, splitAcceptedAnswers } from '../answerCheck'
 import { getAccessToken } from '../../auth'
 import { parseCSV, rowsToDrillTopics } from '../sheetParsers'
 import { DRILL_CSS, DrillAnswerBox, DrillBad, DrillFree, DrillGood, DrillHead, DrillIntro, DrillPrompt, stageHint } from './DrillStage'
@@ -176,7 +176,7 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
   const [retryPool, setRetryPool] = useState<DrillQueueItem[]>([])
   const [usedRetry, setUsedRetry] = useState(false)
   const [answer, setAnswer] = useState('')
-  const [feedback, setFeedback] = useState<null | { kind: 'good' | 'bad' | 'free'; expectedHtml?: string; givenHtml?: string; closest?: string }>(null)
+  const [feedback, setFeedback] = useState<null | { kind: 'good' | 'bad' | 'free'; expectedHtml?: string; givenHtml?: string; closest?: string; fixes?: string[] }>(null)
   const [aiChecking, setAiChecking] = useState(false)
   const [aiResult, setAiResult] = useState<null | { karar: string; mesaj: string }>(null)
   const [aiWrongCount, setAiWrongCount] = useState(0)
@@ -524,11 +524,15 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
     }
 
     const acceptedAnswers = splitAcceptedAnswers(item.expected)
-    const isCorrect = acceptedAnswers.some(a => drillNormalize(given) === drillNormalize(a))
+    const match = findAccepted(acceptedAnswers, given, drillNormalize)
+    const isCorrect = !!match
     logSpeech(isCorrect ? 'correct' : 'wrong')
-    if (isCorrect) {
-      setFeedback({ kind: 'good' })
-      setTimeout(() => advance(true, item), 1100)
+    if (match) {
+      // Kesme işareti unutulmuşsa uyarı okunabilsin diye "Devam" beklenir.
+      // Mikrofonla söylenip düzeltilmeyen cevapta uyarı çıkmaz.
+      const fixes = drillSpeech.heard?.trim() === given ? [] : match.fixes
+      setFeedback({ kind: 'good', closest: match.answer, fixes })
+      if (!fixes.length) setTimeout(() => advance(true, item), 1100)
     } else {
       const closest = pickClosestAccepted(acceptedAnswers, given)
       const diff = drillWordDiff(closest, given)
@@ -572,7 +576,7 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
     const stageOrder: string[] = []
     queue.forEach(q => { if (!stageOrder.includes(q.stageKey)) stageOrder.push(q.stageKey) })
     const showIntro = !usedRetry && !introSeen.includes(item.stageKey)
-    const goodSentence = item.expected ? pickClosestAccepted(splitAcceptedAnswers(item.expected), answer) : answer
+    const goodSentence = feedback?.closest ? feedback.closest : item.expected ? pickClosestAccepted(splitAcceptedAnswers(item.expected), answer) : answer
     return (
       <div className="anim-slide-down nd" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <style>{DRILL_CSS}</style>
@@ -680,7 +684,8 @@ export function DrillView({ unit, drillKey, onBack, sheetTopics, entryProfile }:
               onReal={() => advance(false, item)} onTypo={() => advance(true, item)} />
           )}
           {feedback?.kind === 'good' && (
-            <DrillGood sentence={goodSentence} model={item.stageKey === 'cue_response' || item.stageKey === 'question' ? undefined : item.resolvedModel} />
+            <DrillGood sentence={goodSentence} model={item.stageKey === 'cue_response' || item.stageKey === 'question' ? undefined : item.resolvedModel}
+              fixes={feedback.fixes} onNext={() => advance(true, item)} />
           )}
           </>)}
         </div>

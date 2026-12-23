@@ -54,6 +54,7 @@ export function DictationAllView({ unit, onBack }: { unit: Unit; onBack: () => v
   // kayıtlı konum tekrar geçerli olur.
   const safeIndex = items.length > 0 ? Math.min(index, items.length - 1) : 0
   const current = items[safeIndex]
+  const fixes = solved && current ? answerHint(current.answerEn || '', typed).fixes : []
   const hint = checked && !solved && current ? answerHint(current.answerEn || '', typed) : null
 
   function check() {
@@ -161,6 +162,7 @@ export function DictationAllView({ unit, onBack }: { unit: Unit; onBack: () => v
           {solved && (
             <div style={{ padding: '14px 16px', borderRadius: '12px', background: '#ECFDF5', border: '1px solid rgba(16,185,129,0.3)' }}>
               <p style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#059669' }}>{wrongFirst ? 'Doğru! ✓ Düzelttin.' : 'Doğru! ✓'}</p>
+              {fixes.length > 0 && <p style={{ margin: '8px 0 0', fontSize: '14px', lineHeight: 1.5, color: 'var(--foreground)' }}>💡 Kesme işaretini unutma: <b>{fixes.join(', ')}</b></p>}
             </div>
           )}
 
