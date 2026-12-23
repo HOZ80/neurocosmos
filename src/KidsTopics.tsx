@@ -41,12 +41,11 @@ import type { UnutState } from './UnutmamaView'
 import type { MemoryItem } from './memoryShared'
 import InstallButton from './InstallButton'
 import { createContext, useContext, Fragment } from 'react'
-import { SceneProvider, SceneBg, SceneTile, useScene, OceanRain, MoonCorner, WeatherLayer, FOREST_W, FOREST_H, OCEAN_W, OCEAN_H } from './KidsSky'
+import { SceneProvider, SceneBg, useScene, OceanRain, MoonCorner, WeatherLayer } from './KidsSky'
 import { UnitScene } from './UnitScene'
 import { CardScene, LunaLog, useCardView } from './CardScene'
 import { NestRoom, NEST_ROOM_SLOTS, NEST_ROOM_SEAT, ROOM_VIEW, roomX, roomW, roomY } from './NestRoom'
 import { TreeHouseOutside } from './TreeHouseOutside'
-import { OceanScene } from './OceanScene'
 import { ForestMap, forestLayout } from './ForestMap'
 import { useActivityPlace, activityStat, activityMiss, activitySpeech, bump } from './activityStore'
 import { speechSupported, useShadowSpeech, ShadowWords, shadowCountText, useDrillSpeech, HighlightedSentence } from './speechInput'
@@ -1020,23 +1019,11 @@ function useViewport(): { w: number; h: number } {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ORMAN GÖRÜNÜMÜ (1 Aralık): yerleşim ve görünüm Figma Make orman tasarımından,
-// çalışma şekli bizim. Zemin resmi map-forest.webp idi (19 Aralık'ta silindi; bu resimli yerleşim artık yalnız okyanusta; 1274×2576,
-// dikey, yolda 8 kum ovali). Her resim = bir bölüm = 8 ünite; 8'i geçince
-// altına aynı resim aynalanarak eklenir (YER TUTUCU – sonraki bölümün kendi
-// resmi gelecek). Üniteler RESMİN KOORDİNATINA bağlı (ekran yüzdesine değil).
-// P47 (3 Aralık): YATAY ekranda resim ekran genişliğinde çizilir (kırpma yok);
-// dik ekranda (telefon) eski kural: en az 1000px, ortadan kırpılır.
-// Zemin resmi, gece, mevsim, hava, ay ve hareketler KidsSky.tsx'te.
+// HARİTA GÖRÜNÜMÜ (1 Aralık): görünüm Figma Make tasarımından başladı, çalışma şekli bizim.
+// 23 Aralık'tan beri iki harita da kodla çizilir, ünite yerleri hesapla: Ömür ForestMap (mantarlı
+// orman), Öztuğ DenizHaritasi (okyanus). Bir bölüm = 8 ünite. Gece, hava ve ay KidsSky.tsx'te.
 // ═══════════════════════════════════════════════════════════════════════════
-// Ovallerin resimdeki yeri ve boyu (P47, 3 Aralık): yeni orman resminden
-// (1035×2576) piksel olarak ölçüldü – [merkez x, merkez y, genişlik, yükseklik].
-// Bütün mevsim resimleri aynı düzende (ovaller aynı yerde).
-const OVALS: [number, number, number, number][] = [
-  [500, 525, 116, 59], [598, 615, 105, 60], [461, 708, 116, 65], [597, 825, 160, 79],
-  [516, 1020, 161, 100], [512, 1384, 163, 75], [562, 1746, 213, 87], [512, 2379, 293, 200],
-]
-const PER_SECTION = OVALS.length
+const PER_SECTION = 8   // bir bölüm = 8 ünite
 // Harita ekranın en üstünden başlar (üst şerit yok – Hatice 1 Aralık 13:27)
 const MAP_TOP = 0
 const SECTIONS = ['Orman Girişi', 'Yaşlı Ağaçlar', 'Çiçekli Çayır', 'Gölet', 'Kıyı', 'Okyanus']   // yer tutucu adlar
@@ -1044,28 +1031,19 @@ const sectionName = (k: number, area: ChildArea = 'child_omur') => {
   const L = isOcean(area) ? OCEAN_SECTIONS : SECTIONS
   return L[((k % L.length) + L.length) % L.length]
 }
-// ── Öztuğ: SUALTI (3A, 1 Aralık) ────────────────────────────────────────────
-// Yapı ormanla BİREBİR aynı; yalnızca zemin resmi, ünite yerleri ve renkler
-// değişir (renkler Figma Make'teki sualtı paletinden). Şimdiki resimde yolda 4
-// taş halka var: ünite yerleri = 4 halka + aradaki kum yolda 4 nokta (YER TUTUCU).
-// Hatice 8 halkalı resmi verince halkalar ölçülüp buraya yazılacak.
-// Okyanus (1274×2576): resimdeki 4 taş halka ölçüldü, aradaki 4 yer kum yolunda
-// GEÇİCİ (8 halkalı resim gelince ölçülecek). Sıra yukarıdan aşağı.
-const OCEAN_OVALS: [number, number, number, number][] = [
-  [643, 721, 160, 56], [710, 902, 225, 62], [662, 1159, 200, 75], [792, 1482, 326, 146],
-  [506, 1734, 360, 210], [573, 1971, 260, 100], [650, 2180, 420, 240], [624, 2447, 300, 110],
-]
 const OCEAN_SECTIONS = ['Sığ Resif', 'Mercan Bahçesi', 'Yosun Ormanı', 'Batık Gemi', 'Derin Mavi']   // yer tutucu adlar (onaylanmadı)
 const AreaCtx = createContext<ChildArea>('child_omur')
-// 19 Aralık: Öztuğ da şimdilik ormanda (Hatice: "okyanus gelene kadar"); Orka
-// Luna'nın yerini alır. Okyanus kodu duruyor: true yapılınca Öztuğ yeniden okyanusta.
-const OKYANUS_ACIK = false
-const isOcean = (a: ChildArea) => OKYANUS_ACIK && a === 'child_oztug'
+// 23 Aralık: Öztuğ'un bütün ekranları okyanusta (harita, ünite sayfası, kartlar, yuva)
+const isOcean = (a: ChildArea) => a === 'child_oztug'
+// Okyanus çizimleri ayrı parçada: KidsArea, Öztuğ'un paneli açılınca yükler ve yüklenmeden
+// hiçbir okyanus ekranı çizilmez; o yüzden aşağıda okyanus.… doğrudan kullanılır.
+let okyanus = null as unknown as typeof import('./okyanus'), okyanusHazir = false
+const okyanusYukle = () => import('./okyanus').then(m => { okyanus = m; okyanusHazir = true })
 const useOcean = () => isOcean(useContext(AreaCtx))
 // Orman renkleri → sualtı renkleri (FOREST_CSS ve KS_CSS için). Doğru/yanlış
 // renkleri (yeşil/turuncu) ve altın sarısı değişmez.
 const OCEAN_SWAP: [string, string][] = [
-  ['#2b5438', '#0b3044'], ['#245e4a', '#07566d'], ['#1d4b3b', '#0b4a5e'], ['#183a3a', '#123c50'], ['#3f9a63', '#238f78'],
+  ['#e9f0cc', '#dcf1f6'], ['#2b5438', '#0b3044'], ['#245e4a', '#07566d'], ['#1d4b3b', '#0b4a5e'], ['#183a3a', '#123c50'], ['#3f9a63', '#238f78'],
   ['rgba(30,81,59,.93)', 'rgba(7,86,109,.93)'], ['rgba(60,80,70,.86)', 'rgba(40,70,90,.86)'], ['#e97855', '#f06f68'],
   ['#c7dcc8', '#b7deda'], ['#dce7d8', '#d8efec'], ['#f4f8f2', '#f2fbfa'], ['#c9dcc0', '#b7deda'], ['#4d6b58', '#3d6577'], ['#4f6352', '#3f6070'],
   ['#d5e2cc', '#c9e3e1'], ['#cfe0d1', '#bfdcdc'], ['#f3f9f1', '#eef8f8'], ['#f1f8ef', '#eef8f8'], ['#e6eee2', '#dcecec'], ['#dce7d9', '#d4e8e8'],
@@ -1173,8 +1151,7 @@ const FOREST_CSS = `
 .kf{font-family:'Nunito',system-ui,sans-serif;color:#26304a}
 .kf-map{position:relative;overflow:hidden;background:#2b5438}
 .kf-credit{position:absolute;right:10px;bottom:6px;z-index:3;font:600 10px/1.2 'Nunito',system-ui,sans-serif;color:rgba(255,255,255,.55);text-decoration:none}
-.kf-tile{position:absolute;background:0 0/100% 100% no-repeat}
-.kf-tile.flip{transform:scaleX(-1)}
+.kf-ev{position:absolute;z-index:3;padding:0;border:0;border-radius:46% 46% 18% 18%;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .kf-node{position:absolute;z-index:4;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;pointer-events:none}
 .kf-ring{pointer-events:auto;position:relative;display:grid;place-items:center;padding:0;border-radius:50%;background:#fffbe9;border:5px solid rgba(255,255,255,.95);box-shadow:0 10px 22px rgba(26,55,37,.35),0 0 0 3px rgba(47,99,72,.55);line-height:1;cursor:pointer;transition:transform .2s}
 @media (hover:hover){.kf-ring:hover{transform:scale(1.07)}}
@@ -1360,29 +1337,16 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
   const happy = happinessOf(counts.total)
   const area = useContext(AreaCtx)
   const ocean = isOcean(area)
-  const ovals = ocean ? OCEAN_OVALS : OVALS
-  const IW = ocean ? OCEAN_W : FOREST_W, IH = ocean ? OCEAN_H : FOREST_H
   const vp = useViewport()
   const W = vp.w
-  // Yatay ekranda resim ekran genişliğinde (kırpma yok); dik ekranda en az 1000px
-  const imgW = W >= vp.h ? W : Math.max(W, 1000)
-  const off = (W - imgW) / 2
-  const sc = imgW / IW
-  // Ömür: kodla çizilmiş orman haritası (16 Aralık) – yerleşim hesapla, ekran genişliğine uyar.
-  // Öztuğ: okyanus haritası şimdilik resim (sırada).
-  const fm = useMemo(() => (ocean ? null : forestLayout(W, nodes.length)), [ocean, W, nodes.length])
-  const tileH = fm ? fm.secH : IH * sc
-  const slot = (i: number) => {
-    if (fm) return fm.slot(i)
-    const sec = Math.floor(i / PER_SECTION)
-    const [ox, oy, ow, oh] = ovals[i % PER_SECTION]
-    const x = sec % 2 ? IW - ox : ox
-    return { x: off + x * sc, y: MAP_TOP + sec * tileH + oy * sc, w: ow * sc, h: oh * sc }
-  }
+  // İki harita da kodla çizilir; yerleşim hesapla, ekran genişliğine uyar (Ömür orman, Öztuğ okyanus)
+  const dm = useMemo(() => (ocean ? okyanus.denizLayout(W, nodes.length, vp.h) : null), [ocean, W, nodes.length, vp.h])
+  const om = useMemo(() => (ocean ? null : forestLayout(W, nodes.length)), [ocean, W, nodes.length])
+  const fm = (dm ?? om)!, tileH = fm.secH, slot = fm.slot
   // Etiket ovalin ekranda geniş kalan tarafında; maskot öbür tarafta
   const labelRight = (p: { x: number }) => p.x <= W / 2
-  const tiles = fm ? fm.sections : Math.max(1, Math.ceil(nodes.length / PER_SECTION))
-  const total = MAP_TOP + tiles * tileH
+  const tiles = fm.sections
+  const total = dm ? dm.toplam : MAP_TOP + tiles * tileH
   const curIdx = current ? nodes.findIndex(n => n.t.id === current.t.id) : -1
   const lastOpen = nodes.length - 1
   // Harita son açık ünitenin biraz altında biter
@@ -1399,12 +1363,11 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
   // İlk açılışta sıradaki ünite ekranın ortasına gelsin
   useLayoutEffect(() => {
     if (homeScroll.current > 0) return
-    const y = slot(curIdx >= 0 ? curIdx : 0).y - window.innerHeight * 0.55
+    const sy = slot(curIdx >= 0 ? curIdx : 0).y, y = dm && sy < window.innerHeight * 0.92 ? 0 : sy - window.innerHeight * 0.55   // ünite ekrana sığıyorsa en üstte açılır (deniz evi görünsün)
     if (y > 0) window.scrollTo(0, y)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const edge = W > imgW ? { WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)', maskImage: 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)' } : {}
   const grow = m.mapScale ?? GROW[stageOf(counts.trophies)]
   const ms = Math.round(74 * grow)
   // ── Canlı maskot (P44 Luna, P45 orka): açık ünitenin yanında durur; yeni
@@ -1510,10 +1473,7 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
       <KidsStyle />
       <ForestStyle />
       <div className="kf-map" style={{ height: mapH }}>
-        {fm ? <ForestMap L={fm} name={k => sectionName(k, area)} />
-          : Array.from({ length: tiles }, (_, s) => (
-            <SceneTile key={s} className={'kf-tile' + (s % 2 ? ' flip' : '')} style={{ left: off, top: MAP_TOP + s * tileH, width: imgW, height: tileH, ...edge }} />
-          ))}
+        {dm ? <okyanus.DenizHaritasi L={dm} /> : om && <ForestMap L={om} name={k => sectionName(k, area)} />}
         {/* Ünite işareti = resimdeki oval (P47): ovali saran ışık + ortada simge + yanda etiket */}
         {nodes.map((n, i) => {
           const p = slot(i)
@@ -1540,14 +1500,16 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
             </Fragment>
           )
         })}
+        {/* haritadaki deniz kabuğu ev: dokununca yuva */}
+        {dm && <button type="button" className="kf-ev" onClick={onNest} aria-label="Deniz evine git" style={{ left: dm.ev.x + dm.ev.w * 0.14, top: dm.ev.y + dm.ev.h * 0.06, width: dm.ev.w * 0.72, height: dm.ev.h * 0.88 }} />}
         {mascot}
-        {/* Freepik ücretsiz lisansı atıf istiyor (mantarlı orman serisi: harita ve ünite sayfası).
+        {/* Freepik ücretsiz lisansı atıf istiyor (mantarlı orman ve sualtı serileri).
             Premium lisansa geçilince bu satır silinir. */}
-        {!ocean && <a className="kf-credit" href="https://www.freepik.com" target="_blank" rel="noopener noreferrer">Designed by Freepik</a>}
+        <a className="kf-credit" href="https://www.freepik.com" target="_blank" rel="noopener noreferrer">Designed by Freepik</a>
       </div>
 
       {/* Gece sağ üstte ay (dokununca kart) ve tablodan açılan yağmur/kar */}
-      <MoonCorner say={t => sayEn(t, 0.9)} />
+      {!ocean && <MoonCorner say={t => sayEn(t, 0.9)} />}
       <WeatherLayer />
       <OceanRain />
 
@@ -1577,8 +1539,8 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
 
       {/* Sağ alt: Yuvam kartı (Figma Make, 1 Aralık) */}
       <button type="button" className="kf-nest" onClick={onNest}>
-        <span className="kf-nesti"><TreeHouseIcon size={40} /></span>
-        <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : area === 'child_oztug' ? "Orka'nın evine git" : 'Kedi evine git'}</small></span>
+        <span className="kf-nesti">{ocean ? <okyanus.KabukIkon size={40} /> : <TreeHouseIcon size={40} />}</span>
+        <span><strong>Yuvam</strong><small>{ocean ? 'Deniz evine git' : 'Kedi evine git'}</small></span>
       </button>
 
       {/* Sol alt: My Brain, (atanmış kart varsa) Memory */}
@@ -1642,12 +1604,12 @@ function UnitPage({ topic, num, inf, m, childName, onStart, onBack, onExit }: {
       <KidsStyle />
       <ForestStyle />
       {/* Arka plan: Ömür'e mantarlı serinin fenerli orman sahnesi (haritayla aynı tema),
-          Öztuğ'a okyanus (mevsim tarihe göre, gece/gündüz haritayla aynı). Sahne bilgisi yoksa eski resim. */}
+          Öztuğ'a okyanus (yalnız gündüz/gece). */}
       {!scene ? <SceneBg cls="kf-bg" />
-        : scene.ocean ? <OceanScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} />
+        : scene.ocean ? <okyanus.OkyanusSahnesi time={scene.night ? 'gece' : 'gunduz'} />
         : <UnitScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} weather={scene.weather} />}
       {/* Haritadaki gibi: gece gerçek evreli ay (dokununca kart), tablodan yağmur/kar */}
-      <MoonCorner say={t => sayEn(t, 0.9)} back />
+      {!scene?.ocean && <MoonCorner say={t => sayEn(t, 0.9)} back />}
       <WeatherLayer />
       <OceanRain />
       <header className="kf-uhead">
@@ -1861,7 +1823,7 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
   // dokununca kapı açılır, kamera 2,1 kat yaklaşır (kapı arkadan kapanır) ve oda dış çizimin
   // ÜSTÜNDE belirir.
   // "Dışarı çık" kamerayı geri çeker.
-  const [inside, setInside] = useState(!room)
+  const [inside, setInside] = useState(!scene)   // sahne varsa yuva dışarıdan açılır (ağaç ev / deniz kabuğu ev)
   const [opening, setOpening] = useState(false)
   const cam = useNestCam()
   const enterTimer = useRef(0)
@@ -1878,9 +1840,9 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
   const [tip, setTip] = useState(true)
   useEffect(() => {
     setTip(true)
-    const t = window.setTimeout(() => setTip(false), inside && room ? 4900 : 4000)
+    const t = window.setTimeout(() => setTip(false), inside && scene ? 4900 : 4000)
     return () => window.clearTimeout(t)
-  }, [inside, room])
+  }, [inside, scene])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const owner = m.name ? genitive(m.name) : m.of
   // odanın genişliğine göre %; vektör odada eşyalar ve raflarla oranlı olsun diye daha küçük
@@ -1944,13 +1906,13 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
             {!inside && catBox({ width: '18%', left: '80%', bottom: '3%' }, ' kn-cat-dis')}
           </div>
         </div>
-      ) : <SceneBg cls="kf-bg" forceDay />}
+      ) : scene ? null : <SceneBg cls="kf-bg" forceDay />}
       <header className="kn-head">
         <button type="button" className="kf-uback" onClick={onBack} aria-label="Haritaya dön">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
         <div className="kn-title">
-          <span className="kn-ticon"><TreeHouseIcon /></span>
+          <span className="kn-ticon">{ocean ? <okyanus.KabukIkon /> : <TreeHouseIcon />}</span>
           <span style={{ minWidth: 0 }}><small>{owner.toLocaleUpperCase('tr')} {ocean ? 'DENİZ EVİ' : 'AĞAÇ EVİ'}</small><h1>Yuvam</h1></span>
         </div>
         <span style={{ display: 'flex', gap: 8 }}>
@@ -1968,6 +1930,12 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
             <TreeHouseIcon size={30} /><span>Dışarı çık</span>
           </button>
         )}
+      </>) : scene ? (<>
+        <okyanus.DenizYuvasi night={scene.night} inside={inside} opening={opening} enter={enter} rewards={m.rewards} per={counts.per} sel={sel} onTap={tap} img={IMG} speaker={KS_SPK} pet={(w, st) => catBox({ ...st, width: w }, ' deniz')} />
+        {tip && <p key={inside ? 'ic' : 'dis'} className={'kn-tip' + (inside ? ' ic' : '')} onClick={() => setTip(false)}>
+          {inside ? hintText : <>{(m.name ?? m.label).trim()} burada yaşıyor.<b>Kapıya dokun, içeri gir!</b></>}
+        </p>}
+        {inside && <button type="button" className="kn-exit" onClick={exit}><okyanus.KabukIkon size={30} /><span>Dışarı çık</span></button>}
       </>) : (
       <div className="kn-stage">
         <p className="kn-hint out">{hintText}</p>
@@ -1984,7 +1952,7 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
 function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; gift: number; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   const [burst, setBurst] = useState(() => Date.now())
-  const r = m.rewards[gift] ?? m.rewards[0]
+  const r = m.rewards[gift] ?? m.rewards[0], ocean = useOcean()
   return (
     <div className="kd kd-overlay kd-fade" role="dialog" aria-modal="true" aria-label="Sürpriz kutusu" style={{ background: theme.surprise, color: theme.ink }}>
       <KidsStyle />
@@ -2004,7 +1972,7 @@ function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; 
           <div style={{ position: 'relative', width: 210, height: 210, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', left: -6, top: 4, width: 60 }} />
             <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', right: -4, bottom: 16, width: 48, animationDelay: '.7s' }} />
-            <img className="kd-popin" src={IMG(r.img)} alt={r.name} style={{ width: 180, height: 180 }} />
+            {ocean ? <span className="kd-popin" style={{ display: 'block', width: 180, height: 180 }}><okyanus.HediyeResmi ad={r.img} src={IMG(r.img)} /></span> : <img className="kd-popin" src={IMG(r.img)} alt={r.name} style={{ width: 180, height: 180 }} />}
           </div>
           <h2 className="kd-f" style={{ position: 'relative', fontSize: 34, fontWeight: 700 }}>{m.to} {r.name.toLocaleLowerCase('tr')} kazandın!</h2>
           {r.en && (
@@ -2081,7 +2049,7 @@ const KS_CSS = `
 .ks-scene::before{content:"";position:absolute;z-index:1;left:50%;bottom:30px;width:170px;height:22px;border-radius:50%;background:rgba(0,0,0,.18);filter:blur(6px);transform:translateX(-50%)}
 .ks-pet{position:relative;z-index:3;width:230px;height:230px;filter:drop-shadow(0 12px 10px rgba(20,30,40,.25))}
 .ks-pet img{width:100%;height:100%;object-fit:contain}
-.ks-scene.kutuk::before{display:none}
+.ks-scene.kutuk::before,.ks-scene.deniz::before{display:none}
 .ks-log-c{display:none;position:absolute;z-index:2;left:0;bottom:0;width:170px;height:87px;pointer-events:none}.ks-log{display:block;width:100%;height:100%;overflow:visible}
 .ks-cap{position:relative;z-index:5;order:-1;max-width:min(100%,340px);margin:0 0 10px;padding:11px 18px 12px;border:1px solid rgba(237,184,74,.5);border-radius:18px;color:#26304a;background:rgba(255,255,255,.97);text-align:center;box-shadow:0 8px 20px rgba(120,80,20,.14)}
 .ks-cap::after{content:"";position:absolute;left:50%;bottom:-7px;width:13px;height:13px;background:#fff;border-right:1px solid rgba(237,184,74,.5);border-bottom:1px solid rgba(237,184,74,.5);transform:translateX(-50%) rotate(45deg)}
@@ -2260,6 +2228,7 @@ const KS_CSS = `
  /* Luna sahnedeki kütüğün üstünde: yeri sahnenin ölçeğinden (--lx, --ly), boyu da (--s) */
  .ks-scene.kutuk{--ps:clamp(190px,calc(var(--s) * 88px),300px);padding:0}
  .ks-scene.kutuk .ks-pet{position:fixed;left:calc(var(--lx) - var(--ps) / 2);top:calc(var(--ly) - var(--ps) * .93);width:var(--ps);height:var(--ps)}
+ .ks-scene.deniz{justify-content:center;padding:0 20px 7vh}.ks-scene.deniz .ks-pet{width:clamp(200px,38vh,320px);height:clamp(200px,38vh,320px)}
  .ks-scene.kutuk .ks-cap{position:fixed;left:max(12px,calc(var(--lx) - 160px));top:calc(var(--ly) - var(--ps) * .93 - 4px);width:320px;max-width:none;margin:0;transform:translateY(-100%)}
 }
 @media (max-height:760px){.ks-spic{width:170px;height:170px}.ks-spic>img{width:120px;height:120px}.ks-stage{padding:18px 20px 24px;gap:10px}}
@@ -2411,7 +2380,7 @@ function KsShell({ topic, card, eyebrow, title, note, step, onBack, children }: 
       {/* Arka plan (sakin): Ömür'e mantarlı serinin kütüklü açıklık sahnesi, Öztuğ'a okyanusun sakin hâli;
           mevsim tarihe göre, gece/gündüz haritayla aynı. Sahne bilgisi yoksa eski resim. */}
       {!scene ? <SceneBg cls="ks-bg" />
-        : scene.ocean ? <OceanScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} cls="ks-bg" calm />
+        : scene.ocean ? <okyanus.OkyanusSahnesi time={scene.night ? 'gece' : 'gunduz'} cls="ks-bg" calm />
         : <CardScene season={scene.season} time={scene.night ? 'gece' : 'gunduz'} view={view} />}
       <div className="ks-in">
         <header className="ks-head">
@@ -2448,7 +2417,7 @@ function KsScene({ m, cap, label = 'BUGÜNÜN CÜMLESİ' }: { m: Mascot; cap: Re
   const scene = useScene()
   const log = !!scene && !scene.ocean
   return (
-    <aside className={'ks-scene' + (log ? ' kutuk' : '')} aria-hidden="true">
+    <aside className={'ks-scene' + (log ? ' kutuk' : scene ? ' deniz' : '')} aria-hidden="true">
       {log && <span className="ks-log-c"><LunaLog season={scene.season} night={scene.night} /></span>}
       <div className="ks-pet"><PetFigure m={m} /></div>
       <div className="ks-cap"><small>{label}</small><strong>{cap}</strong></div>
@@ -3368,15 +3337,26 @@ const ROT_CSS = `
 `
 function RotateHint({ area }: { area: ChildArea }) {
   const ocean = isOcean(area)
-  // 19 Aralık: eski orman resmi kalktı → düz zemin (okyanusta eski resim)
   return (
-    <div className="kd-rot" role="alert" style={ocean ? { backgroundImage: `url(${OCEAN_IMG})`, color: '#123c50' } : { background: '#eef4ec', color: '#26304a' }}>
+    <div className="kd-rot" role="alert" style={ocean ? { background: '#dff2f7', color: '#123c50' } : { background: '#eef4ec', color: '#26304a' }}>
       <style>{ROT_CSS}</style>
       <div><b aria-hidden="true"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg></b><h2>Tableti yan çevir</h2><p>Yatay tutunca harita ve dersler daha güzel görünür.</p></div>
     </div>
   )
 }
 
+// Okyanus çizimleri inerken görünen sade ekran. İnemediyse sayfa yenilenir: site yeni
+// yüklenmişse eski parçanın adı değişmiştir, yalnız yenilemek düzeltir.
+function OkyanusBekle({ hata, tekrar }: { hata: boolean; tekrar: () => void }) {
+  return (
+    <div role="status" style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, padding: 24, textAlign: 'center', background: 'linear-gradient(180deg,#3aa6b9,#12667e)', color: '#fff', font: "800 20px/1.4 'Nunito',system-ui,sans-serif" }}>
+      {hata ? <>
+        <span>Deniz açılamadı. İnternet bağlantını kontrol et.</span>
+        <button type="button" onClick={() => { if (navigator.onLine) window.location.reload(); else tekrar() }} style={{ minHeight: 48, padding: '10px 24px', border: 0, borderRadius: 999, background: '#fff', color: '#1f6aa8', font: 'inherit', cursor: 'pointer' }}>Tekrar dene</button>
+      </> : <span>Denize dalıyoruz…</span>}
+    </div>
+  )
+}
 export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
   // Hava: maskot sayfasında çocuğun satırlarından ilk dolu olan (P47). Mevsim tarihe göre (KidsSky).
   const rows = useMemo(() => rowsFor(props.mascotRows, DEFAULT_MASCOT_ROWS, props.childArea), [props.mascotRows, props.childArea])
@@ -3388,10 +3368,20 @@ export function KidsArea(props: Parameters<typeof KidsAreaInner>[0]) {
     try { void o?.lock?.('landscape')?.catch(() => undefined) } catch { /* desteklenmiyor */ }
     return () => { try { o?.unlock?.() } catch { /* desteklenmiyor */ } }
   }, [])
+  // Öztuğ: okyanus çizimleri inene kadar kısa bekleme ekranı; bağlantı koparsa "Tekrar dene"
+  const ocean = isOcean(props.childArea)
+  const [durum, setDurum] = useState<'bekle' | 'hazir' | 'hata'>(okyanusHazir ? 'hazir' : 'bekle'), [deneme, setDeneme] = useState(0)
+  useEffect(() => {
+    if (!ocean || okyanusHazir) { setDurum(okyanusHazir ? 'hazir' : 'bekle'); return undefined }
+    let acik = true
+    setDurum('bekle')
+    okyanusYukle().then(() => { if (acik) setDurum('hazir') }, () => { if (acik) setDurum('hata') })
+    return () => { acik = false }
+  }, [ocean, deneme])
   return (
     <AreaCtx.Provider value={props.childArea}>
-      <SceneProvider ocean={isOcean(props.childArea)} weatherCell={cell('hava')}>
-        <KidsAreaInner {...props} />
+      <SceneProvider ocean={ocean} weatherCell={cell('hava')}>
+        {ocean && durum !== 'hazir' ? <OkyanusBekle hata={durum === 'hata'} tekrar={() => setDeneme(v => v + 1)} /> : <KidsAreaInner {...props} />}
         <RotateHint area={props.childArea} />
       </SceneProvider>
     </AreaCtx.Provider>
@@ -3595,4 +3585,3 @@ function KidsAreaInner({ childName, childArea, account, topics: rawTopics, deps,
     </>
   )
 }
-

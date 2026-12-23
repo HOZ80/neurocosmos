@@ -61,39 +61,11 @@ function useDaylight(): Daylight {
   return d
 }
 
-// ── Resim bulunamazsa sıradakine geç (yüklenmemiş mevsim resmi gibi) ─────────
-const imgOk = new Map<string, Promise<boolean>>()
-function probe(url: string): Promise<boolean> {
-  let p = imgOk.get(url)
-  if (!p) {
-    p = new Promise(res => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = url })
-    imgOk.set(url, p)
-  }
-  return p
-}
-// İlk aday hemen kullanılır (çoğu zaman vardır); yoksa sıradaki, o da yoksa null
-function useFirstImage(cands: string[]): string | null {
-  const key = cands.join('|')
-  const [url, setUrl] = useState<string | null>(cands[0] ?? null)
-  useEffect(() => {
-    let alive = true
-    setUrl(cands[0] ?? null)
-    void (async () => {
-      for (const c of cands) { if (await probe(c)) { if (alive) setUrl(c); return } }
-      if (alive) setUrl(null)
-    })()
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
-  return url
-}
-
 // ── Sahne bilgisi (KidsArea'da kurulur) ──────────────────────────────────────
 // Orman ve okyanus resimlerinin ölçüsü: ünite yerleri bu piksellere göre
 export const FOREST_W = 1035, FOREST_H = 2576
 export const OCEAN_W = 1274, OCEAN_H = 2576
 const OCEAN_DAY = '/kids/map-ocean.webp'
-const OCEAN_NIGHT = '/kids/okyanus-gece.webp'
 
 export interface Scene {
   ocean: boolean; season: Season; weather: Weather
@@ -111,13 +83,11 @@ export function SceneProvider({ ocean, weatherCell, children }: { ocean: boolean
   const season = seasonByDate(new Date())
   const weather = normWeather(weatherCell)
   // 19 Aralık: eski orman resimleri (orman-*.webp, map-forest) silindi; orman
-  // ekranları vektör sahnelerle çiziliyor, resim yalnız okyanusta
-  const nightOcean = useFirstImage(ocean ? [OCEAN_NIGHT] : [])
+  // ve okyanus ekranları (23 Aralık) vektör sahnelerle çiziliyor; resim yalnız yedek
   const day = ocean ? OCEAN_DAY : ''
-  const nightReal = ocean ? nightOcean : null
   const scene: Scene = {
     ocean, season, weather, ...dl,
-    day, nightImg: nightReal ?? day, nightTint: !nightReal,
+    day, nightImg: day, nightTint: true,
     imgW: ocean ? OCEAN_W : FOREST_W, imgH: ocean ? OCEAN_H : FOREST_H,
   }
   return <SceneCtx.Provider value={scene}>{children}</SceneCtx.Provider>
@@ -155,16 +125,6 @@ export function SceneBg({ cls, forceDay }: { cls: string; forceDay?: boolean }) 
   return (
     <div className={cls} aria-hidden="true" style={{ backgroundImage: `url(${s.day})` }}>
       <Layers s={s} forceDay={forceDay} />
-    </div>
-  )
-}
-// Haritanın bir parçası (resim boyunda kutu; tek sayılı bölümler aynalı)
-export function SceneTile({ className, style }: { className: string; style: CSSProperties }) {
-  const s = useScene()
-  if (!s) return <div aria-hidden="true" className={className} style={style} />
-  return (
-    <div aria-hidden="true" className={className} style={{ ...style, backgroundImage: `url(${s.day})`, backgroundSize: '100% 100%' }}>
-      <Layers s={s} pos="0 0" />
     </div>
   )
 }
