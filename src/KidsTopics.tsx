@@ -1187,14 +1187,6 @@ const FOREST_CSS = `
 .kf-hearts{display:flex;gap:1px}
 .kf-hudr{display:flex;gap:8px;flex:none}
 .kf-hb{display:grid;place-items:center;width:44px;height:44px;border-radius:15px;background:rgba(255,253,244,.9);border:1px solid rgba(255,255,255,.8);color:var(--kc,#2f3b5c);box-shadow:0 8px 20px rgba(18,56,40,.2);cursor:pointer;padding:0}
-.kf-sec{position:fixed;z-index:20;right:10px;bottom:120px;width:46px;height:min(300px,42vh);display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0;border-radius:23px;background:rgba(255,253,244,.9);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 24px rgba(18,56,40,.22)}
-.kf-sec .n{font:600 13px 'Fredoka',sans-serif;color:var(--kc,#2f3b5c)}
-.kf-sec .ln{position:relative;display:flex;flex-direction:column;gap:9px;align-items:center}
-.kf-sec .ln::before{content:"";position:absolute;top:4px;bottom:4px;width:2px;background:#c9dcc0}
-.kf-dot{position:relative;width:9px;height:9px;border-radius:50%;background:#c9dcc0}
-.kf-dot.on{background:#edb84a;box-shadow:0 0 0 3px rgba(237,184,74,.35)}
-.kf-dot.past{background:var(--kc,#2f3b5c)}
-.kf-sec .sn{flex:1;writing-mode:vertical-rl;transform:rotate(180deg);font-weight:800;font-size:12px;color:#5d6782;white-space:nowrap;overflow:hidden}
 .kf-dock{position:fixed;z-index:20;left:14px;bottom:14px;display:flex;gap:6px;padding:6px;border-radius:22px;background:rgba(255,253,244,.92);border:1px solid rgba(255,255,255,.8);box-shadow:0 10px 26px rgba(18,56,40,.22)}
 .kf-dock button{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:72px;padding:7px 8px 5px;border:0;border-radius:16px;background:none;color:#5d6782;font-size:11px;font-weight:800;cursor:pointer}
 .kf-dock button.main{background:#2f3b5c;color:#fff;box-shadow:0 4px 0 #161d31,0 10px 18px -6px rgba(22,29,49,.4)}
@@ -1342,24 +1334,15 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
   // İki harita da kodla çizilir; yerleşim hesapla, ekran genişliğine uyar (Ömür orman, Öztuğ okyanus)
   const dm = useMemo(() => (ocean ? okyanus.denizLayout(W, nodes.length, vp.h) : null), [ocean, W, nodes.length, vp.h])
   const om = useMemo(() => (ocean ? null : forestLayout(W, nodes.length)), [ocean, W, nodes.length])
-  const fm = (dm ?? om)!, tileH = fm.secH, slot = fm.slot
+  const fm = (dm ?? om)!, slot = fm.slot
   // Etiket ovalin ekranda geniş kalan tarafında; maskot öbür tarafta
   const labelRight = (p: { x: number }) => p.x <= W / 2
-  const tiles = fm.sections
-  const total = dm ? dm.toplam : MAP_TOP + tiles * tileH
+  const total = dm ? dm.toplam : MAP_TOP + fm.sections * fm.secH
   const curIdx = current ? nodes.findIndex(n => n.t.id === current.t.id) : -1
   const lastOpen = nodes.length - 1
   // Harita son açık ünitenin biraz altında biter
   const mapH = Math.min(total, Math.max(vp.h, (lastOpen >= 0 ? slot(lastOpen).y : 0) + vp.h * 0.45))
 
-  // Bölüm çubuğu: kaydırdıkça değişir
-  const [sec, setSec] = useState(0)
-  useEffect(() => {
-    const on = () => setSec(Math.max(0, Math.min(tiles - 1, Math.floor((window.scrollY + window.innerHeight * 0.55 - MAP_TOP) / tileH))))
-    on()
-    window.addEventListener('scroll', on, { passive: true })
-    return () => window.removeEventListener('scroll', on)
-  }, [tiles, tileH])
   // İlk açılışta sıradaki ünite ekranın ortasına gelsin
   useLayoutEffect(() => {
     if (homeScroll.current > 0) return
@@ -1500,7 +1483,8 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
             </Fragment>
           )
         })}
-        {/* haritadaki deniz kabuğu ev: dokununca yuva */}
+        {/* haritadaki ağaç ev / deniz kabuğu ev: dokununca yuva */}
+        {om && <button type="button" className="kf-ev" onClick={onNest} aria-label="Kedi evine git" style={{ left: om.ev.x - om.ev.w * 0.42, top: om.ev.y - om.ev.h * 0.97, width: om.ev.w * 0.84, height: om.ev.h * 0.97 }} />}
         {dm && <button type="button" className="kf-ev" onClick={onNest} aria-label="Deniz evine git" style={{ left: dm.ev.x + dm.ev.w * 0.14, top: dm.ev.y + dm.ev.h * 0.06, width: dm.ev.w * 0.72, height: dm.ev.h * 0.88 }} />}
         {mascot}
         {/* Freepik ücretsiz lisansı atıf istiyor (mantarlı orman ve sualtı serileri).
@@ -1528,13 +1512,6 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></svg>
           </button>
         </div>
-      </div>
-
-      {/* Sağ kenar: bölüm çubuğu */}
-      <div className="kf-sec" aria-label={`Bölüm ${sec + 1} / ${tiles}: ${sectionName(sec, area)}`}>
-        <span className="n">{sec + 1}/{tiles}</span>
-        <span className="ln" aria-hidden="true">{Array.from({ length: tiles }, (_, i) => <i key={i} className={'kf-dot' + (i === sec ? ' on' : i < sec ? ' past' : '')} />)}</span>
-        <span className="sn" aria-hidden="true">{sectionName(sec, area)}</span>
       </div>
 
       {/* Sağ alt: Yuvam kartı (Figma Make, 1 Aralık) */}

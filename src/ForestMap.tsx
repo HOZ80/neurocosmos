@@ -26,21 +26,25 @@ import { useScene } from './KidsSky'
 import { FP, FP_PAL } from './forestParts'
 import { FA } from './forestAnimals'
 import { FK } from './forestSnow'
+import { TH_CSS, TH_H, TH_VB, TH_W, treeHouseSvg } from './TreeHouseOutside'
 
 export const MAP_PER_SECTION = 8
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
 // ── Yerleşim ────────────────────────────────────────────────────────────────
 export interface Pt { x: number; y: number }
-interface SecPath { poly: Pt[]; outline: string; bridgeX: number }
+interface SecPath { poly: Pt[]; bridgeX: number; outline?: string }   // outline: yalnız okyanus haritası
 export interface MapLayout {
   W: number; u: number; S: number; yh: number; T: number; secH: number; sections: number
   creekY: number; creekH: number; pw: number
   slot: (i: number) => { x: number; y: number; w: number; h: number }
   depth: (y: number) => number          // bölüm içi y → 0 (ufuk) … 1 (en ön)
   paths: SecPath[]                      // bölüm içi koordinatta
+  ev: { x: number; y: number; w: number; h: number }   // Luna'nın ağaç evi (1. bölüm): taban ortası + boyutlar
 }
 
+// Taş yolun kapladığı yarı genişlik (ağaçlar üstüne gelmesin): ufukta ince, öne doğru açılır
+const trailHalf = (pw: number, yh: number, u: number, dep: number, y: number) => (pw * (0.4 + 0.6 * dep) * (0.1 + 0.9 * clamp((y - yh) / (120 * u), 0, 1) ** 0.8)) / 2
 export function forestLayout(W: number, count: number): MapLayout {
   const u = clamp(W / 900, 0.72, 1.25)
   const S = Math.round(clamp(W * 0.16, 170, 230))
@@ -51,53 +55,54 @@ export function forestLayout(W: number, count: number): MapLayout {
   const creekH = Math.round(70 * u)
   const creekY = secH - Math.round(170 * u)
   const sections = Math.max(1, Math.ceil(count / MAP_PER_SECTION))
-  const A = clamp(Math.min(W * 0.2, W / 2 - 140), 40, 300)
-  const pw = Math.round(clamp(W * 0.065, 38, 74))
+  const pw = Math.round(clamp(W * 0.108, 50, 142))        // taş yolun en öndeki genişliği
   const spotW = Math.round(clamp(W * 0.12, 100, 150))
   const depth = (y: number) => clamp((y - yh) / (secH - yh), 0, 1)
-  const jit = rng(5)
-  const J = Array.from({ length: sections * MAP_PER_SECTION }, () => 0.85 + jit() * 0.15)
+  // Durakların çevresinde dizildiği orta çizgi: birkaç geniş, düzensiz dönüş (düzenli zikzak olmasın)
+  const BEND = [1.1, 0.35, 0.05, -0.75, 0.05, 0.95, 0.35, -0.75, -0.4, 0.5, 0.9]
+  const cx = (k: number, y: number) => {
+    const t = clamp((y - yh) / (secH - yh), 0, 1) * (BEND.length - 1), i = Math.min(BEND.length - 2, Math.floor(t)), f = t - i
+    const g = (q: number) => BEND[clamp(q, 0, BEND.length - 1)], a = g(i - 1), b = g(i), c = g(i + 1), e = g(i + 2)
+    const v = 0.5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - e) * f * f + (3 * b - a - 3 * c + e) * f * f * f)
+    return W / 2 + (k % 2 ? -1 : 1) * v * clamp(W * 0.1, 16, 140) * (0.62 + 0.38 * depth(y))
+  }
+  // Durakların orta çizgiden uzaklığı elle, hep farklı
+  const J = [0.92, 1.06, 1, 0.9, 1.08, 0.95, 1.03, 0.96]
   // Ünite yerleri: uzakta sık, öne doğru açılır
   const ly = (j: number) => T + j * S * 0.55 + 3.15 * S * (j / 7) ** 2
   const local = (i: number) => {
     const j = i % MAP_PER_SECTION, t = j / 7
-    return { x: W / 2 + (i % 2 ? A : -A) * (0.45 + 0.55 * t) * J[i], y: ly(j), t }
+    const y = ly(j), w = spotW * (0.8 + 0.5 * t)
+    const off = (trailHalf(pw, yh, u, depth(y), y) + w * 0.4) * J[(j + 3 * Math.floor(i / MAP_PER_SECTION)) % 8]
+    return { x: cx(Math.floor(i / MAP_PER_SECTION), y) + (i % 2 ? off : -off), y, t }
   }
   const slot = (i: number) => {
     const k = Math.floor(i / MAP_PER_SECTION), p = local(i)
     const w = Math.round(spotW * (0.8 + 0.5 * p.t))
     return { x: p.x, y: k * secH + p.y, w, h: Math.round(w * 0.5) }
   }
-  const half = (y: number) => (pw * (0.12 + 0.88 * depth(y))) / 2
   const paths: SecPath[] = []
   for (let k = 0; k < sections; k++) {
-    const pts: Pt[] = [{ x: W / 2 + (k % 2 ? 14 : -14), y: yh - 2 }]
-    for (let j = 0; j < MAP_PER_SECTION; j++) pts.push(local(k * MAP_PER_SECTION + j))
-    pts.push({ x: W / 2 + (k % 2 ? -30 : 30), y: secH + 80 })
     const poly: Pt[] = []
     let bridgeX = W / 2
-    for (let q = 1; q < pts.length; q++) {
-      const a = pts[q - 1], b = pts[q], d = (b.y - a.y) / 2
-      for (let s = 0; s < 30; s++) {
-        const t = s / 30, mt = 1 - t
-        const x = mt ** 3 * a.x + 3 * mt * mt * t * a.x + 3 * mt * t * t * b.x + t ** 3 * b.x
-        const y = mt ** 3 * a.y + 3 * mt * mt * t * (a.y + d) + 3 * mt * t * t * (b.y - d) + t ** 3 * b.y
-        if (poly.length && poly[poly.length - 1].y < creekY && y >= creekY) bridgeX = x
-        poly.push({ x, y })
-      }
+    const Q = [{ x: cx(k, yh), y: yh - 10 }, ...Array.from({ length: 8 }, (_, q) => local(k * MAP_PER_SECTION + q)), { x: W / 2 + 40, y: secH + 90 }]
+    const route = (y: number) => { let i = 0; while (i < Q.length - 2 && Q[i + 1].y < y) i++; const f = clamp((y - Q[i].y) / (Q[i + 1].y - Q[i].y), 0, 1), e = f * f * (3 - 2 * f); return Q[i].x + (Q[i + 1].x - Q[i].x) * (0.35 * f + 0.65 * e) }
+    for (let y = yh - 2; y < secH + 86; y += 6) {
+      const x = route(y)
+      if (poly.length && poly[poly.length - 1].y < creekY && y >= creekY) bridgeX = x
+      poly.push({ x, y })
     }
-    poly.push(pts[pts.length - 1])
-    const Lft: string[] = [], Rgt: string[] = []
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i], n = poly[Math.min(poly.length - 1, i + 1)], o = poly[Math.max(0, i - 1)]
-      let dx = n.x - o.x, dy = n.y - o.y
-      const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len
-      const h = half(p.y)
-      Lft.push(`${f1(p.x - dy * h)} ${f1(p.y + dx * h)}`); Rgt.push(`${f1(p.x + dy * h)} ${f1(p.y - dx * h)}`)
-    }
-    paths.push({ poly, bridgeX, outline: 'M' + Lft.join(' L') + ' L' + Rgt.reverse().join(' L') + ' Z' })
+    paths.push({ poly, bridgeX })
   }
-  return { W, u, S, yh, T, secH, sections, creekY, creekH, pw, slot, depth, paths }
+  // Luna'nın ağaç evi: 2. ünitenin sağındaki açık çayırda, şelalenin karşısında.
+  // 2. ünitenin açıklığına ve sağ kenarın ağaçlarına değmeyecek kadar büyük.
+  const narrow = W < 700
+  const b1 = slot(1), evY = Math.round(b1.y + (slot(2).y - b1.y) * 0.62)
+  const lo = b1.x + b1.w * 0.64 + 8 * u, hi = narrow ? W * 1.03 : W * 0.93
+  const evH = Math.min(645 * (0.3 + 0.95 * depth(evY)) * u * (narrow ? 0.8 : 1), (hi - lo) * TH_H / TH_W)
+  const evW = evH * TH_W / TH_H
+  const ev = { x: clamp(W * 0.8, lo + evW / 2, hi - evW / 2), y: evY, w: evW, h: evH }
+  return { W, u, S, yh, T, secH, sections, creekY, creekH, pw, slot, depth, paths, ev }
 }
 
 function pathDist(P: Pt[], x: number, y: number): number {
@@ -143,7 +148,7 @@ export const nightOf = (h: string) => r2h(h2r(h).map((c, i) => c * NIGHT[i]))
 interface Theme {
   sky: [string, string]; stripe: string; hill: [string, string, string]
   ground: string; band: string; band2: string; dark: string; spot: string; tick: string
-  path: string; pathSpot: string; clearRim: string; clear: string; clearIn: string
+  clear: string
   water: string; water2: string; waterEdge: string; rock: string; rock2: string; rock3: string
   wood: string; wood2: string; wood3: string; plank: string; roof: string; roof2: string; roofSpot: string; win: string
   fg: string; snow: boolean; kar: string; kar2: string
@@ -153,7 +158,7 @@ function themeOf(season: FSeason, night: boolean): Theme {
     // yaz: 6998549 / 6998557
     sky: ['#aadee3', '#c6e8ea'], stripe: '#cdebec', hill: ['#87d0cc', '#6abcb1', '#2da59b'],
     ground: '#567e40', band: '#65904d', band2: '#82a568', dark: '#456c34', spot: '#b1d397', tick: '#32582a',
-    path: '#ab6a47', pathSpot: '#9c603e', clearRim: '#935530', clear: '#b78b57', clearIn: '#d2a56c',
+    clear: '#b78b57',
     water: '#87d0cc', water2: '#6abcb1', waterEdge: '#2da59b', rock: '#7b8052', rock2: '#a7b480', rock3: '#436533',
     wood: '#b27453', wood2: '#935530', wood3: '#572f1a', plank: '#8c654c', roof: '#ca4929', roof2: '#f26438', roofSpot: '#f68b67', win: '#2c1308',
     fg: '#052413', snow: false, kar: '#ffffff', kar2: '#cdebec',
@@ -171,7 +176,7 @@ function themeOf(season: FSeason, night: boolean): Theme {
   if (season === 'kis') Object.assign(base, {
     sky: ['#b6e2e6', '#cdebec'], stripe: '#dff3f3', hill: ['#c6e8ea', '#87d0cc', '#6abcb1'],
     ground: '#ffffff', band: '#e6f5f5', band2: '#cdebec', dark: '#b6e2e6', spot: '#ffffff', tick: '#87d0cc',
-    path: '#b27453', pathSpot: '#cd9275', water: '#c6e8ea', water2: '#b6e2e6', waterEdge: '#87d0cc', snow: true,
+    water: '#c6e8ea', water2: '#b6e2e6', waterEdge: '#87d0cc', snow: true,
   })
   if (!night) return base
   const n = { ...base } as unknown as Record<string, unknown>
@@ -374,7 +379,7 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
   const winter = season === 'kis', spring = season === 'ilkbahar', autumn = season === 'sonbahar'
   const narrow = W < 700
   const d = (y: number) => (0.3 + 0.95 * L.depth(y)) * u
-  const half = (y: number) => (L.pw * (0.12 + 0.88 * L.depth(y))) / 2
+  const half = (y: number) => trailHalf(L.pw, yh, u, L.depth(y), y)
   const clearings = Array.from({ length: MAP_PER_SECTION }, (_, j) => { const s = L.slot(k * MAP_PER_SECTION + j); return { x: s.x, y: s.y - k * secH, w: s.w, h: s.h } })
   const cy = clearings.map(c => c.y)
   const sd = k % 2 ? 1 : -1                                       // şelale ve derenin indiği yan
@@ -662,26 +667,47 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
     objs.push({ y: by, svg: r() < 0.45 ? reedsSvg(T, p.x, by, s, r) : use('ot', r() < 0.5 ? 0 : 2, p.x, by, 0.42 * s, r() < 0.5) })
   }
 
-  // ---- Yol + ünite açıklıkları ----
-  const sp = L.paths[k]
-  let path = P_(T.pathSpot, sp.outline, ` transform="translate(0 ${f1(3 * u)})"`) + P_(T.path, sp.outline)
-  let pdots = ''
-  for (let i = 0; i < P.length; i += 7) {
-    const p = P[i]; if (p.y < yh + 30 || p.y > secH) continue
-    const s = d(p.y), h = half(p.y)
-    pdots += ell(p.x + (r() - 0.5) * h, p.y + (r() - 0.5) * 6, (2 + r() * 3) * s, (1.2 + r() * 1.5) * s)
+  // ---- Taş yol (24 Aralık) ----
+  // Kesintisiz yol şeridi yok (kahverengi şerit iki kez denendi, çok dikkat çekiyordu): duraktan
+  // durağa çimene gömülü yassı taşlar. Renkler zeminin kendi tonlarından; kışın taşların üstü karlı.
+  const cxAt = (y: number) => {
+    let a = 0, b = P.length - 1
+    while (b - a > 1) { const m = (a + b) >> 1; if (P[m].y < y) a = m; else b = m }
+    const t = clamp((y - P[a].y) / Math.max(1, P[b].y - P[a].y), 0, 1)
+    return P[a].x + (P[b].x - P[a].x) * t
   }
-  path += P_(T.pathSpot, pdots, ' opacity=".7"')
-  for (const c of clearings) {
-    path += P_(T.clearRim, ell(c.x, c.y + 3, c.w * 0.64, c.h * 0.74)) + P_(T.clear, ell(c.x, c.y, c.w * 0.6, c.h * 0.66))
-    path += P_(T.clearIn, ell(c.x - c.w * 0.06, c.y - c.h * 0.08, c.w * 0.4, c.h * 0.38), ' opacity=".7"')
+  const blob = (x: number, y: number, rx: number, ry: number, ph: number) => {
+    const q: [number, number][] = Array.from({ length: 14 }, (_, i) => { const a = i / 14 * Math.PI * 2, m = 1 + 0.07 * Math.sin(a * 2 + ph) + 0.05 * Math.sin(a * 3 + ph * 2); return [x + Math.cos(a) * rx * m, y + Math.sin(a) * ry * m] })
+    return `M${f1((q[13][0] + q[0][0]) / 2)} ${f1((q[13][1] + q[0][1]) / 2)} ` + q.map((a, i) => { const b = q[(i + 1) % 14]; return `Q${f1(a[0])} ${f1(a[1])} ${f1((a[0] + b[0]) / 2)} ${f1((a[1] + b[1]) / 2)}` }).join(' ') + 'Z'
+  }
+  let path = ''
+  const soft = winter ? (night ? nightOf('#c2e4ea') : '#c2e4ea') : autumn ? T.band2 : T.spot
+  const inStop = (x: number, y: number, m = 1) => clearings.some(c => ((x - c.x) / (c.w * 0.6 * m)) ** 2 + ((y - c.y) / (c.h * 0.68 * m)) ** 2 < 1)
+  // durak: zeminden bir ton açık, kenarı eriyen küçük düzlük
+  clearings.forEach((c, q) => {
+    path += P_(T.dark, blob(c.x, c.y + c.h * 0.05, c.w * 0.63, c.h * 0.69, q * 1.3), winter ? ' opacity=".55"' : ' opacity=".5"')
+      + P_(winter ? T.band : T.band2, blob(c.x, c.y, c.w * 0.61, c.h * 0.66, q * 1.3)) + P_(winter ? T.ground : soft, blob(c.x - c.w * 0.03, c.y - c.h * 0.05, c.w * 0.46, c.h * 0.44, q * 1.3 + 0.8), winter ? ' opacity=".8"' : ' opacity=".3"')
     if (night) path += `<ellipse cx="${f1(c.x)}" cy="${f1(c.y)}" rx="${f1(c.w * 0.95)}" ry="${f1(c.h * 1.1)}" fill="url(#fmLamp)"/>`
-    if (winter) path += P_('#ffffff', ell(c.x - c.w * 0.3, c.y - c.h * 0.42, c.w * 0.2, c.h * 0.12), ' opacity=".9"')
+    // arka kıyısında iki üç taş, kış dışında birkaç çiçek
+    const s = d(c.y), o = q % 2 ? 1 : -1
+    path += [[0.62, -0.42, 11], [0.72, -0.2, 7], [-0.6, 0.5, 8]].map(([fx, fy, w]) => { const x = c.x + o * fx * c.w, y = c.y + fy * c.h; return P_(T.rock, blob(x, y, w * s * 1.5, w * s * 0.85, fx)) + P_(winter ? T.kar : T.rock2, blob(x - 2 * s, y - w * s * 0.26, w * s * 1.0, w * s * 0.42, fx + 1)) }).join('')
+    if (!winter) small(autumn ? 'cicekler-01' : q % 2 ? 'cicekler-03' : 'cicekler-02', c.x - o * c.w * 0.68, c.y + c.h * 0.42, 0.3 * s, 0, 'flower')
+  })
+  // yassı taşlar: duraktan durağa, adım aralığında
+  {
+    let sh = '', b = '', t = ''
+    for (let y = yh + 16 * u, i = 0; y < secH + 40; i++) {
+      const s = d(y), x = cxAt(y) + (i % 2 ? 1 : -1) * (5 + r() * 5) * s, w = (17 + r() * 8) * s
+      if (!inStop(x, y, 1.16) && Math.abs(y - bridge.y) > 52 * u) { sh += blob(x, y + 2.6 * s, w * 1.04, w * 0.5, i); b += blob(x, y, w, w * 0.46, i); t += blob(x - w * 0.08, y - w * 0.07, w * 0.78, w * 0.3, i + 1) }
+      const sl = Math.abs(cxAt(y + 12) - cxAt(y)) / 12
+      y += 30 * s / Math.sqrt(1 + (sl * 0.8) ** 2)
+    }
+    path += P_(winter ? T.tick : T.dark, sh, ' opacity=".55"') + P_(T.rock2, b) + P_(winter ? T.kar : T.spot, t, winter ? '' : ' opacity=".6"')
   }
   // köprü (yolun dereyi geçtiği tek yer)
   {
-    const bw = (L.pw * 0.62 + 16) * (0.5 + L.depth(bridge.y) * 0.6), bh = hw(bridge.y) + 16 * u
-    const ang = clamp(-bAng, -16, 16)
+    const bw = half(bridge.y) * 1.08 + 6 * u, bh = hw(bridge.y) + 16 * u
+    const ang = clamp(-bAng, -7, 7)
     objs.push({ y: bridge.y + bh, svg: `<g class="fm-t" data-k="bridge" style="transform-origin:${f1(bridge.x)}px ${f1(bridge.y + bh)}px"><g transform="translate(${f1(bridge.x)} ${f1(bridge.y)}) rotate(${f1(ang)})">${bridgeSvg(T, bw, bh, u)}</g></g>` })
     boxes.push([bridge.x - bw - 20, bridge.y - bh - 20, bridge.x + bw + 20, bridge.y + bh + 10])
   }
@@ -736,17 +762,30 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
     }
     return { x: at.x, y: at.y, s0, hgt, flip, w, ks, P }
   }
-  // Karşı yan, üstte: ağaç ev 1 (merdivensiz) + tavşan + mantarlar; gece kovukta baykuş
-  const h1 = house(ox(narrow ? 0.12 : 0.2), cy[1] + (cy[2] - cy[1]) * 0.55, 'agac-ev-1', false)
+  // 1. bölümde karşı yanda, üstte Luna'nın ağaç evi durur (yuva; TreeHouseOutside'daki çizim).
+  // Dokunma KidsTopics'teki .kf-ev düğmesinden: yuvaya girer.
+  const nest = () => {
+    const { x, y, w, h } = L.ev, ks = h / TH_H
+    objs.push({ y, svg: P_(T.dark, ell(x, y + 2 * u, w * 0.46, h * 0.022), ' opacity=".35"')
+      + `<svg class="th" x="${f1(x - (TH_W / 2 + 40) * ks)}" y="${f1(y - (TH_H + 20) * ks)}" width="${f1(696 * ks)}" height="${f1(923 * ks)}" viewBox="${TH_VB}">${treeHouseSvg(season, night)}</svg>` })
+    taken.push({ x, y, rad: w * 0.5, top: y - h })
+    boxes.push([x - w * 0.5, y - h, x + w * 0.5, y + 8 * u])
+    return { x, y, s0: d(y), hgt: h, flip: true, w: w * 0.8, ks, P: (px: number, py: number) => ({ x: x + (px - TH_W / 2) * ks, y: y + (py - TH_H) * ks }) }
+  }
+  // Öteki bölümlerde: ağaç ev 1 (merdivensiz) + tavşan + mantarlar; gece kovukta baykuş
+  const h1 = k === 0 ? nest() : house(ox(narrow ? 0.12 : 0.2), cy[1] + (cy[2] - cy[1]) * 0.55, 'agac-ev-1', false)
   if (h1) {
     if (night) {
-      // baykuş evin kovuğunda: çapası kovuğun ortası, kovuk parçadakinin 0,9 katı; kendi kovuğu gizli
-      const o = h1.P(215, 530), os = h1.ks * 0.9, A = FA.baykus
+      // baykuş evin kovuğunda: çapası kovuğun ortası, kovuk parçadakinin 0,9 katı; kendi kovuğu gizli.
+      // Luna'nın evinde kovuk yok: baykuş sol dala konar.
+      const o = k === 0 ? h1.P(136, 487) : h1.P(215, 530), os = h1.ks * 0.9, A = FA.baykus
       objs.push({ y: h1.y + 0.4, svg: tap('owl', o.x, o.y, o.y - A.ay * os, A.w * os, `<g class="fm-owl-in">${faSvg('baykus', o.x, o.y, os, false, aCol, aKey)}</g>`, 'fm-an') })
     }
     const inw = h1.x < W / 2 ? 1 : -1
     const rp = place(h1.x + inw * (h1.w * 0.45 + 24 * u), h1.y + 10 * u, 18 * u, 46 * u)
     if (rp) animal('rabbit', rp.x, rp.y)
+    // Luna'nın evinin önü ve yola bakan yanı açık çayır kalsın (ağaç öbeği gelmesin)
+    if (k === 0) boxes.push([h1.x - L.ev.w * 0.95, h1.y - L.ev.h * 0.3, h1.x + L.ev.w * 0.5, h1.y + 95 * u])
     if (!winter) {
       small('mantar-01', h1.x + inw * h1.w * 0.22, h1.y + 6 * u, 0.36 * d(h1.y), 0, 'mushroom')
       small('mantar-02', h1.x + inw * h1.w * 0.32, h1.y + 12 * u, 0.26 * d(h1.y), 0, 'mushroom')
@@ -972,7 +1011,7 @@ function buildSection(L: MapLayout, k: number, last: boolean, season: FSeason, n
 
   // ---- Tabela (sonraki bölümün adı): bölüm sonunda yolun yanında ----
   {
-    const pe = P[P.length - 1], sx0 = pe.x + (pe.x > W / 2 ? -1 : 1) * (L.pw * 0.7 + 70 * u)
+    const pe = P[P.length - 1], sx0 = pe.x + (pe.x > W / 2 ? -1 : 1) * (L.pw * 0.5 + 80 * u)
     const sp0 = place(sx0, secH - 70 * u, 50 * u, 80 * u, 0.6)
     if (sp0) {
       const left = sp0.x > W / 2, sx = sp0.x, sy = sp0.y
@@ -1136,7 +1175,7 @@ export function ForestMap({ L, name }: { L: MapLayout; name: (k: number) => stri
   const { yh } = L
   return (
     <div className="fm" style={{ width: L.W, height: L.sections * L.secH } as CSSProperties} aria-hidden="true">
-      <style>{FM_CSS}</style>
+      <style>{FM_CSS + TH_CSS}</style>
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
         <defs>
           <linearGradient id="fmSky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={yh}>

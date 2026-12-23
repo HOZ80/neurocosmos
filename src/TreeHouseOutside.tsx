@@ -47,7 +47,9 @@ function colorOf(g: string, base: string, season: FSeason, night: boolean): stri
   return night ? nightOf(c) : c
 }
 
-function build(season: FSeason, night: boolean): string {
+// Evin çizimi (yerel ölçü: 616 × 903, taban y 903, orta x 308) — yuva sayfası ve orman haritası kullanır
+export const TH_W = 616, TH_H = 903, TH_VB = '-40 -20 696 923'
+export function treeHouseSvg(season: FSeason, night: boolean): string {
   const kar: Record<number, string> = {}
   if (season === 'kis') {
     const k1 = night ? nightOf('#cdebec') : '#cdebec', k2 = night ? nightOf('#ffffff') : '#ffffff'
@@ -75,16 +77,16 @@ function build(season: FSeason, night: boolean): string {
 }
 
 export function TreeHouseOutside({ season, night, opening = false, cls = 'th' }: { season: FSeason; night: boolean; opening?: boolean; cls?: string }) {
-  const svg = useMemo(() => build(season, night), [season, night])
+  const svg = useMemo(() => treeHouseSvg(season, night), [season, night])
   return (
-    <svg className={cls + (opening ? ' th-open' : '')} viewBox="-40 -20 696 923" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+    <svg className={cls + (opening ? ' th-open' : '')} viewBox={TH_VB} preserveAspectRatio="xMidYMax meet" aria-hidden="true">
       <style>{TH_CSS}</style>
       <g dangerouslySetInnerHTML={{ __html: svg }} />
     </svg>
   )
 }
 
-const TH_CSS = `
+export const TH_CSS = `
 .th{overflow:visible}
 .th-t,.th-v,.th-v3,.th-f{transform-box:view-box;animation:thTac 7s ease-in-out infinite alternate}
 .th-v{animation-name:thVine}.th-v3{animation-name:thVine3}.th-f{animation-name:thLamp}
