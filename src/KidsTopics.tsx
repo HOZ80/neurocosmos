@@ -1111,8 +1111,16 @@ function childLook(c: ChildInk): string {
 .kf-unit .kf-useg i:not(.on){background:${c.soft}}
 .kf-unit .kf-scene{background:radial-gradient(circle at 50% 64%,${c.soft} 0%,rgba(${c.g1rgb},.16) 45%,transparent 72%),rgba(255,255,255,.9)}
 .kf-unit .kf-scene p.kf-bub{border-color:${c.line}}
+.kf-bead::before{background:radial-gradient(closest-side,rgba(${c.deepRgb},.34),rgba(${c.deepRgb},0))}
+.kf-bead .kf-bcam{border:2px solid ${c.line};background:radial-gradient(circle at 50% 112%,rgba(${c.g1rgb},.5),rgba(${c.g1rgb},0) 62%),linear-gradient(160deg,rgba(255,255,255,.66),rgba(255,255,255,.2));-webkit-backdrop-filter:blur(4px) saturate(160%);backdrop-filter:blur(4px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 3px rgba(255,255,255,.28),0 14px 26px -12px rgba(${c.deepRgb},.5)}
+.kf-bead.cur .kf-bcam{border:3px solid ${c.g2};background:radial-gradient(circle at 50% 112%,rgba(${c.g1rgb},.78),rgba(${c.g1rgb},.08) 68%),linear-gradient(160deg,rgba(255,255,255,.7),rgba(255,255,255,.24))}
+.kf-bead .kf-bnf{box-shadow:inset 0 0 0 6px rgba(${c.g1rgb},.42)}
+.kf-badge{border:2px solid ${c.line}}
+.kf-lbl{padding:7px 14px 6px;border:2px solid ${c.line};border-radius:18px;background:linear-gradient(160deg,rgba(255,255,255,.9),rgba(255,255,255,.7));-webkit-backdrop-filter:blur(12px) saturate(160%);backdrop-filter:blur(12px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 14px 26px -12px rgba(${c.deepRgb},.5)}
+.kf-lbl em{color:#3b4560}
+.kf-lbl.cur{border-color:${c.g2};background:linear-gradient(160deg,rgba(255,255,255,.92),${c.glass[1].replace('.64', '.8')});box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 14px 26px -12px rgba(${c.deepRgb},.5),0 0 0 4px rgba(${c.g1rgb},.24)}
+.kf-lbl .kf-useg i:not(.on){background:rgba(${c.g1rgb},.28)}
 .kf-status.ok{border-color:${c.line};background:${c.soft}}
-.kf-spot.done{border-color:${c.line};box-shadow:0 0 0 2px rgba(${c.g1rgb},.6),0 0 14px rgba(${c.g1rgb},.45)}
 .ks-work{background:rgba(255,255,255,.93);border:2px solid ${c.line}}
 .ks-back,.ks-step{background:rgba(255,255,255,.9);border:2px solid ${c.line}}
 .ks-step .kf-useg i:not(.on):not(.cur){background:${c.soft}}
@@ -1152,28 +1160,23 @@ const FOREST_CSS = `
 .kf-map{position:relative;overflow:hidden;background:#2b5438}
 .kf-credit{position:absolute;right:10px;bottom:6px;z-index:3;font:600 10px/1.2 'Nunito',system-ui,sans-serif;color:rgba(255,255,255,.55);text-decoration:none}
 .kf-ev{position:absolute;z-index:3;padding:0;border:0;border-radius:46% 46% 18% 18%;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.kf-node{position:absolute;z-index:4;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;pointer-events:none}
-.kf-ring{pointer-events:auto;position:relative;display:grid;place-items:center;padding:0;border-radius:50%;background:#fffbe9;border:5px solid rgba(255,255,255,.95);box-shadow:0 10px 22px rgba(26,55,37,.35),0 0 0 3px rgba(47,99,72,.55);line-height:1;cursor:pointer;transition:transform .2s}
-@media (hover:hover){.kf-ring:hover{transform:scale(1.07)}}
-.kf-ring:active{transform:scale(.95)}
-.kf-ring.cur,.kf-ring.wait{box-shadow:0 12px 25px rgba(26,55,37,.4),0 0 0 4px #edb84a,0 0 0 10px rgba(255,255,255,.55)}
-.kf-ring.cur{animation:kfbreathe 2.4s ease-in-out infinite}
-.kf-prog{position:absolute;inset:-5px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 62%,#000 63%);mask:radial-gradient(circle,transparent 62%,#000 63%)}
+.kf-bead{position:absolute;z-index:4;translate:-50% -50%;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:none;line-height:1;cursor:pointer;transition:scale .2s}
+.kf-bead::before{content:"";position:absolute;left:-8%;right:-8%;bottom:-12%;height:36%;border-radius:50%;pointer-events:none}
+.kf-bead::after{content:"";position:absolute;inset:-10px;border-radius:50%}
+.kf-bead i{position:absolute;inset:0;border-radius:50%;pointer-events:none}
+.kf-bead .kf-bgl{inset:7%;border:3px solid transparent;border-top-color:rgba(255,255,255,.95);transform:rotate(-24deg)}
+.kf-bead>span{position:relative;filter:drop-shadow(0 3px 3px rgba(26,55,37,.28))}
+@media (hover:hover){.kf-bead:hover{scale:1.06}}
+.kf-bead:active{scale:.95}
+.kf-bead.cur .kf-bnf{inset:-9px;animation:kfbead 2.6s ease-in-out infinite}
+@keyframes kfbead{0%,100%{opacity:.45;transform:scale(.95)}50%{opacity:1;transform:scale(1.03)}}
+.kf-lbl .kf-useg{gap:4px;margin:4px 0 3px}.kf-lbl .kf-useg i{height:6px}
 .kf-badge{position:absolute;right:-10px;bottom:-8px;width:32px;height:32px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 4px 10px rgba(0,0,0,.25)}
 .kf-badge img{width:22px;height:22px}
-.kf-spot{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;border-radius:50%;background:rgba(255,251,233,.06);border:2px solid rgba(255,255,255,.8);box-shadow:0 0 0 2px rgba(47,99,72,.3),0 0 14px rgba(255,255,255,.4);cursor:pointer;transition:filter .2s}
-@media (hover:hover){.kf-spot:hover{filter:brightness(1.15)}}
-.kf-spot.cur,.kf-spot.wait{border:3px solid #ffd76a;box-shadow:0 0 0 3px rgba(255,255,255,.55),0 0 22px 6px rgba(255,215,106,.65),inset 0 0 18px rgba(255,236,160,.6)}
-.kf-spot.cur{animation:kfspot 2.4s ease-in-out infinite}
-.kf-spot.done{border-color:#a8e6b8;box-shadow:0 0 0 2px rgba(63,154,99,.55),0 0 14px rgba(168,230,184,.6)}
-@keyframes kfspot{50%{box-shadow:0 0 0 5px rgba(255,255,255,.6),0 0 34px 12px rgba(255,215,106,.75),inset 0 0 22px rgba(255,236,160,.75)}}
-.kf-disc{position:absolute;z-index:5;transform:translate(-50%,-50%);display:grid;place-items:center;border-radius:50%;background:#fffbe9;border:3px solid #fff;box-shadow:0 6px 14px rgba(26,55,37,.35);line-height:1;pointer-events:none}
-.kf-disc .kf-badge{right:-12px;bottom:-10px}
 .kf-lbl{position:absolute;z-index:5;transform:translateY(-50%);pointer-events:none;padding:4px 12px 3px;border-radius:12px;border:0;background:rgba(255,255,255,.96);color:#26304a;text-align:center;white-space:nowrap;box-shadow:0 8px 18px rgba(21,54,39,.28)}
 .kf-lbl small{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:#b7791f}
 .kf-lbl strong{display:block;font:600 16px/1.1 'Fredoka',sans-serif}
 .kf-lbl em{display:block;font-style:normal;font-size:11px;font-weight:800;color:#5d6782}
-.kf-lbl.cur{background:#2f3b5c;color:#fff}.kf-lbl.cur small,.kf-lbl.cur em{color:#ffe7a6}
 .kf-mascot{position:absolute;z-index:5;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff,#fff3cf);border:4px solid #fff;box-shadow:0 0 0 6px rgba(255,236,160,.45),0 0 28px 8px rgba(255,236,160,.55),0 10px 20px rgba(20,50,35,.35)}
 .kf-soon{position:absolute;z-index:5;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
 .kf-soon span{padding:10px 16px;border-radius:18px;background:#fffdf4;font:600 18px 'Fredoka',sans-serif;box-shadow:0 10px 20px rgba(20,50,35,.3)}
@@ -1196,7 +1199,6 @@ const FOREST_CSS = `
 .kf-nest strong{display:block;font:600 20px/1.1 'Fredoka',sans-serif}
 .kf-nest small{display:block;margin-top:2px;color:#5d6782;font-size:11px;font-weight:800}
 .kf-dock .due{position:absolute;margin:-4px 0 0 30px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#e97855;color:#fff;font-size:11px;line-height:20px}
-@keyframes kfbreathe{50%{transform:scale(1.07)}}
 @keyframes kfwob{0%,100%{transform:rotate(0)}6%{transform:rotate(-1.4deg)}12%{transform:rotate(1.4deg)}18%{transform:rotate(-.8deg)}24%{transform:rotate(0)}}
 @keyframes kfglow{0%,100%{box-shadow:0 0 0 0 rgba(237,184,74,0)}50%{box-shadow:0 0 0 8px rgba(237,184,74,.28),0 0 26px rgba(237,184,74,.45)}}
 @keyframes kfwig{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(-12deg)}82%{transform:rotate(10deg)}88%{transform:rotate(-6deg)}}
@@ -1280,7 +1282,7 @@ const FOREST_CSS = `
  .kf-chip{gap:6px;padding:5px 10px 5px 5px}.kf-av{width:34px;height:34px;font-size:18px;border-radius:12px}.kf-nm{font-size:16px}.kf-hearts svg{width:12px;height:12px}
  .kf-hb{width:40px;height:40px}
 }
-@media (prefers-reduced-motion: reduce){.kf-ring.cur,.kf-spot.cur,.kf-status.wait,.kf-gift.closed .kf-gico svg{animation:none}}
+@media (prefers-reduced-motion: reduce){.kf-bead.cur .kf-bnf,.kf-status.wait,.kf-gift.closed .kf-gico svg{animation:none}}
 /* Ünite sayfası yeni görünüm (16 Aralık, Gemini denemesinden 7 arayüz öğesi): buzlu cam kartlar, sıradaki durak
    (nabız halkası, büyük kart), biten durak yeşil + "Tamamlandı", dolan yol çizgisi, parçalı çubuk, maskot balonu, düğmeler */
 .kf-unit .kf-lcard,.kf-unit .kf-ucard{background:linear-gradient(160deg,rgba(255,255,255,.74),rgba(255,255,255,.52));-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 16px 34px -14px rgba(15,25,40,.45)}
@@ -1457,28 +1459,30 @@ function KidsHome({ childName, m, life, nodes, current, counts, hold = false, sh
       <ForestStyle />
       <div className="kf-map" style={{ height: mapH }}>
         {dm ? <okyanus.DenizHaritasi L={dm} /> : om && <ForestMap L={om} name={k => sectionName(k, area)} />}
-        {/* Ünite işareti = resimdeki oval (P47): ovali saran ışık + ortada simge + yanda etiket */}
+        {/* Ünite işareti: düzlüğün üstünde duran cam düğme + yanda cam etiket, ünite sayfasındaki kartların dili (24 Aralık) */}
         {nodes.map((n, i) => {
           const p = slot(i)
           const isCur = i === curIdx
           const st = n.inf.status === 'complete' ? 'done' : n.inf.status === 'waiting' ? 'wait' : isCur ? 'cur' : 'open'
-          const d = Math.round(Math.max(40, Math.min(p.h * 0.78, 74)))
-          const frac = n.inf.stops.length ? n.inf.done.length / n.inf.stops.length : 0
+          const d = Math.round(Math.max(58, Math.min(p.w * 0.72, 98)))
           const sub = st === 'done' ? 'Bitti' : st === 'wait' ? 'Öğretmenin bakıyor'
             : n.inf.status === 'empty' ? 'Hazırlanıyor' : `Devam et · ${n.inf.done.length}/${n.inf.stops.length}`
           const right = labelRight(p)
           return (
             <Fragment key={n.t.id}>
-              <button type="button" className={'kf-spot ' + st} onClick={() => onTopic(n.t.id)} aria-label={`Ünite ${i + 1}, ${n.t.title}: ${sub}`}
-                style={{ left: p.x, top: p.y, width: p.w, height: p.h }} />
-              <span className={'kf-disc ' + st} aria-hidden="true" style={{ left: p.x, top: p.y, width: d, height: d, fontSize: Math.round(d * 0.48) }}>
-                {isCur && frac > 0 && <span className="kf-prog" style={{ background: `conic-gradient(#3f9a63 ${frac * 360}deg, transparent 0)` }} />}
-                <span>{n.t.icon}</span>
-                {st === 'done' && <span className="kf-badge"><img src={IMG('trophy')} alt="" /></span>}
-                {st === 'wait' && <span className="kf-badge"><img src={IMG('hourglass')} alt="" /></span>}
-              </span>
+              <button type="button" className={'kf-bead ' + st} onClick={() => onTopic(n.t.id)} aria-label={`Ünite ${i + 1}, ${n.t.title}: ${sub}`}
+                style={{ left: p.x, top: p.y - d * 0.2, width: d, height: d, fontSize: Math.round(d * 0.45) }}>
+                {st === 'cur' && <i className="kf-bnf" />}
+                <i className="kf-bcam" />
+                <span aria-hidden="true">{n.t.icon}</span>
+                <i className="kf-bgl" />
+                {st === 'done' && <span className="kf-badge" style={{ position: 'absolute' }}><img src={IMG('trophy')} alt="" /></span>}
+                {st === 'wait' && <span className="kf-badge" style={{ position: 'absolute' }}><img src={IMG('hourglass')} alt="" /></span>}
+              </button>
               <span className={'kf-lbl ' + st} aria-hidden="true" style={right ? { top: p.y, left: p.x + p.w / 2 + 8 } : { top: p.y, right: W - (p.x - p.w / 2 - 8) }}>
-                <small>ÜNİTE {i + 1}</small><strong>{n.t.title}</strong><em>{sub}</em>
+                <small>ÜNİTE {i + 1}</small><strong>{n.t.title}</strong>
+                {n.inf.stops.length > 0 && <span className="kf-useg">{n.inf.stops.map((k, x) => <i key={k} className={x < n.inf.done.length ? 'on' : ''} />)}</span>}
+                <em>{sub}</em>
               </span>
             </Fragment>
           )
