@@ -44,6 +44,7 @@ import { createContext, useContext, Fragment } from 'react'
 import { SceneProvider, SceneBg, useScene, OceanRain, MoonCorner, WeatherLayer } from './KidsSky'
 import { UnitScene } from './UnitScene'
 import { CardScene, LunaLog, useCardView } from './CardScene'
+import { kediEsya, ESYA_TEPE, ESYA_YERI } from './kediEsya'
 import { NestRoom, NEST_ROOM_SLOTS, NEST_ROOM_SEAT, ROOM_VIEW, roomX, roomW, roomY } from './NestRoom'
 import { TreeHouseOutside } from './TreeHouseOutside'
 import { ForestMap, forestLayout } from './ForestMap'
@@ -288,12 +289,12 @@ export const DEFAULT_MASCOT_ROWS: KMascotRow[] = [
 ]
 export const DEFAULT_GIFT_ROWS: KGiftRow[] = [
   { cocuk: 'omur', sira: 1, ad: 'Yün yumağı', en: 'a ball of yarn', gorsel: 'yarn' },
-  { cocuk: 'omur', sira: 2, ad: 'Oyuncak fare', en: 'a toy mouse', gorsel: '' },
-  { cocuk: 'omur', sira: 3, ad: 'Minder', en: 'a cushion', gorsel: '' },
-  { cocuk: 'omur', sira: 4, ad: 'Mama kabı', en: 'a food bowl', gorsel: '' },
-  { cocuk: 'omur', sira: 5, ad: 'Tırmalama direği', en: 'a scratching post', gorsel: '' },
+  { cocuk: 'omur', sira: 2, ad: 'Oyuncak fare', en: 'a toy mouse', gorsel: 'mouse' },
+  { cocuk: 'omur', sira: 3, ad: 'Minder', en: 'a cushion', gorsel: 'cushion' },
+  { cocuk: 'omur', sira: 4, ad: 'Mama kabı', en: 'a food bowl', gorsel: 'bowl' },
+  { cocuk: 'omur', sira: 5, ad: 'Tırmalama direği', en: 'a scratching post', gorsel: 'post' },
   { cocuk: 'omur', sira: 6, ad: 'Zilli tasma', en: 'a collar with a bell', gorsel: 'bell' },
-  { cocuk: 'omur', sira: 7, ad: 'Kedi yatağı', en: 'a cat bed', gorsel: '' },
+  { cocuk: 'omur', sira: 7, ad: 'Kedi yatağı', en: 'a cat bed', gorsel: 'bed' },
   { cocuk: 'omur', sira: 8, ad: 'Oyuncak balık', en: 'a toy fish', gorsel: 'fish' },
   { cocuk: 'oztug', sira: 1, ad: 'Balık', en: 'a fish', gorsel: 'fish' },
   { cocuk: 'oztug', sira: 2, ad: 'Kalamar', en: 'a squid', gorsel: 'squid' },
@@ -1784,6 +1785,13 @@ function useNestCam() {
   useEffect(() => { const on = () => setC(nestCam()); addEventListener('resize', on); return () => removeEventListener('resize', on) }, [])
   return c
 }
+// Ömür'ün hediyesi: kendi çizimimiz (kediEsya.ts); çizimi olmayan ad eski resimle görünür
+function KediEsyasi({ ad, cls }: { ad: string; cls?: string }) {
+  const s = useMemo(() => kediEsya(ad), [ad]), t = ESYA_TEPE[ad] ?? 0
+  return s
+    ? <svg className={cls} viewBox={`0 ${t} 200 ${200 - t}`} width="100%" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }} dangerouslySetInnerHTML={{ __html: s }} />
+    : <img className={cls} src={IMG(ad)} alt="" draggable={false} style={{ display: 'block', width: '100%' }} />
+}
 function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: Counts; onBack: () => void }) {
   const rig = m.rig
   const luna = rig === 'luna'
@@ -1859,11 +1867,11 @@ function NestPage({ m, life, counts, onBack }: { m: Mascot; life: Life; counts: 
           {m.rewards.map((r, ri) => {
             const n = counts.per[ri] ?? 0
             if (n === 0) return null
-            const [x, y, w, front] = slots[ri % slots.length]
+            const [x, y, w, front] = (room && ESYA_YERI[r.img]) || slots[ri % slots.length]   // çizilen eşyanın doğal yeri var
             return (
               <button key={ri} type="button" className={'kn-item' + (sel === ri ? ' sel' : '') + (front ? ' front' : '')} style={room ? { left: `${roomX(x, rv)}%`, top: `${roomY(y, rv)}%`, width: `${roomW(w, rv)}%` } : { left: `${x}%`, top: `${y}%`, width: `${w}%` }}
                 onClick={() => tap(ri, r.en)} aria-label={`${r.name}${r.en ? ` – ${r.en}` : ''}`}>
-                <img className={sel === ri ? 'kd-hop' : undefined} src={IMG(r.img)} alt="" draggable={false} />
+                <KediEsyasi ad={r.img} cls={sel === ri ? 'kd-hop' : undefined} />
                 {n > 1 && <span className="kn-n">×{n}</span>}
                 {sel === ri && <span className="kn-lbl">{KS_SPK}{r.en || r.name}</span>}
               </button>
@@ -1953,7 +1961,7 @@ function SurpriseScreen({ theme, m, gift, onDone }: { theme: KTheme; m: Mascot; 
           <div style={{ position: 'relative', width: 210, height: 210, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', left: -6, top: 4, width: 60 }} />
             <img className="kd-twinkle" src={IMG('sparkles')} alt="" style={{ position: 'absolute', right: -4, bottom: 16, width: 48, animationDelay: '.7s' }} />
-            {ocean ? <span className="kd-popin" style={{ display: 'block', width: 180, height: 180 }}><okyanus.HediyeResmi ad={r.img} src={IMG(r.img)} /></span> : <img className="kd-popin" src={IMG(r.img)} alt={r.name} style={{ width: 180, height: 180 }} />}
+            {ocean ? <span className="kd-popin" style={{ display: 'block', width: 180, height: 180 }}><okyanus.HediyeResmi ad={r.img} src={IMG(r.img)} /></span> : <span className="kd-popin" style={{ display: 'grid', alignItems: 'center', width: 180, height: 180 }}><KediEsyasi ad={r.img} /></span>}
           </div>
           <h2 className="kd-f" style={{ position: 'relative', fontSize: 34, fontWeight: 700 }}>{m.to} {r.name.toLocaleLowerCase('tr')} kazandın!</h2>
           {r.en && (
